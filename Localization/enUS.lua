@@ -374,13 +374,3 @@ L["ChatFrameAlwaysOn"] = "(always on)"
 L["LanguageSettings"] = Colors.iWR .. "Language Settings"
 L["ForceEnglish"] = "Force English"
 L["DescForceEnglish"] = "|cFF808080Forces the addon to use English text regardless of your game client language. Requires /reload to apply.|r"
-
--- ╭────────────────────────────────────────────────────────────────────────────────╮
--- │                          Save English Locale Copy                             │
--- ╰────────────────────────────────────────────────────────────────────────────────╯
--- Stored so ForceEnglish setting can restore English strings after ruRU overwrites them
-local EnglishLocale = {}
-for k, v in pairs(L) do
-    EnglishLocale[k] = v
-end
-_G.iWR_EnglishLocale = EnglishLocale

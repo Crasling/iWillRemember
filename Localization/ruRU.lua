@@ -11,9 +11,8 @@
 -- │                                     Colors                                     │
 -- ╰────────────────────────────────────────────────────────────────────────────────╯
 
-local addonName, addon = ...
 -- Translator ZamestoTV
-if GetLocale() ~= "ruRU" then return end
+if type(iWRSettings) == "table" and iWRSettings.ForceEnglish then return end
 
 local L = LibStub("AceLocale-3.0"):NewLocale("iWR", "ruRU")
 if not L then return end
@@ -77,7 +76,6 @@ L["CharNoteRemoved"] = Colors.iWR .."] удален из базы данных i
 L["CharNoteClassMissing"] = " Информация о классе отсутствует и будет добавлена при следующем выборе игрока в цель."
 L["CharNoteColorUpdate"] = Msg("[%s" .. Colors.iWR .. "] Класс обновлен.")
 L["CharNoteFactionMissing"] = " Информация о фракции отсутствует и будет добавлена при следующем выборе игрока в цель."
-L["CharNoteFactionUpdate"] = Colors.iWR .."] обнаружен в базе данных iWR без информации о фракции. Фракция добавлена."
 L["CharNoteFactionUpdate"] = Msg("[%s" .. Colors.iWR .. "] Фракция добавлена.")
 L["CharNoteClassFactionUpdate"] = Msg("[%s" .. Colors.iWR .. "] Класс и фракция обновлены.")
 L["Translations"] = "Переводы"

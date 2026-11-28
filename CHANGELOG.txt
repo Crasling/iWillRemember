@@ -2,6 +2,12 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.24.10 - Translations
+--------------------------------------------------------------------------------
+[ADDED] Simplified Chinese translation.
+[IMPROVED] Updated the Russian translation.
+[FIXED] Force English applies across the addon after reloading the UI.
+
 v0.24.9 - Forever Note Lookup
 --------------------------------------------------------------------------------
 [FIXED] Tooltips and target frames find notes for full Forever character names, including entries with missing class or faction.

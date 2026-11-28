@@ -165,14 +165,6 @@ function iWR:OnEnable()
 
     iWR:InitializeSettings()
 
-    -- Force English: restore English locale strings over any localized overrides
-    if iWRSettings.ForceEnglish and _G.iWR_EnglishLocale then
-        local L = iWR.L
-        for k, v in pairs(_G.iWR_EnglishLocale) do
-            L[k] = v
-        end
-    end
-
     iWR:InitializeDatabase()
     iWR:SaveRulesetStorage()
     iWR:CreateOptionsPanel()
