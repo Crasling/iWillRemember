@@ -624,7 +624,7 @@ function iWR:CaptureCombatNoteDraft()
     if not iWRPanel:IsShown() then return nil end
     local function enteredText(box, placeholder)
         local value = box:GetText()
-        if issecretvalue and value ~= nil and issecretvalue(value) then return nil end
+        if self:IsSharingSecret(value) then return nil end
         if type(value) ~= "string" or value == placeholder then return nil end
         if not StripColorCodes(value):find("%S") then return nil end
         return value
@@ -647,6 +647,13 @@ function iWR:RestoreCombatNoteDraft(draft)
     iWRNoteInput:SetText(draft.note or L["DefaultNoteInput"])
     self:SetSliderValue(draft.rating or 0)
     self:SetPersonalCheckbox(draft.personal == true)
+end
+
+function iWR:HideNoteEditorForAddonMenu()
+    if not iWRPanel:IsShown() then return end
+    local draft = self:CaptureCombatNoteDraft()
+    if draft then self.AddonMenuNoteDraft = draft end
+    iWRPanel:Hide()
 end
 
 -- ╭──────────────────────────────────────────╮
@@ -929,6 +936,7 @@ function iWR:SetSimpleMenu(enabled)
 end
 
 iWRPanel:HookScript("OnShow", function()
+    iWR:CloseOtherAddonMenus()
     UpdateSliderDisplay(0)
     UpdateMenuMode()
 end)
@@ -971,6 +979,7 @@ end
 -- Create a new frame to display the database
 iWRDatabaseFrame = iWR:CreateiWRStyleFrame(UIParent, 1000, 600, {"CENTER", UIParent, "CENTER"})
 iWRDatabaseFrame:Hide()
+iWRDatabaseFrame:HookScript("OnShow", iWR.CloseOtherAddonMenus)
 iWRDatabaseFrame:EnableMouse(true)
 iWRDatabaseFrame:SetMovable(true)
 iWRDatabaseFrame:SetFrameStrata("HIGH")

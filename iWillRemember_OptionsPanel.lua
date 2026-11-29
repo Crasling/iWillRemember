@@ -1744,8 +1744,9 @@ function iWR:CreateOptionsPanel()
         CreateSettingsButton(iRCInstalledFrame, L["IRCOpenSettingsButton"], 180, iRCY - 10, function()
             local open = SlashCmdList and SlashCmdList.IRC
             if type(open) ~= "function" then return end
-            settingsFrame:Hide()
             open("settings")
+            local frame = _G.iRCSettingsFrame
+            if frame and frame:IsShown() then settingsFrame:Hide() end
         end)
     end
     local iRCPromoFrame = CreateFrame("Frame", nil, iRCContent)
@@ -1924,6 +1925,7 @@ function iWR:CreateOptionsPanel()
     -- ╭───────────────────────────────────────────────────────────────╮
     -- │                       OnShow Refresh                          │
     -- ╰───────────────────────────────────────────────────────────────╯
+    settingsFrame:HookScript("OnShow", self.CloseOtherAddonMenus)
     settingsFrame:HookScript("OnShow", function()
         UpdateBackupInfoDisplay()
         UpdateDatabaseStats()
@@ -2072,13 +2074,15 @@ end
 -- │                          Toggle / Open / Close                                │
 -- ╰───────────────────────────────────────────────────────────────────────────────╯
 
--- Close other addon settings panels when opening ours
-local function CloseOtherAddonSettings()
-    local iNIFFrame = _G["iNIFSettingsFrame"]
-    if iNIFFrame and iNIFFrame:IsShown() then iNIFFrame:Hide() end
-
-    local iSTFrame = _G["iSTSettingsFrame"]
-    if iSTFrame and iSTFrame:IsShown() then iSTFrame:Hide() end
+function iWR:CloseOtherAddonMenus()
+    local windows = {
+        _G.iRCSettingsFrame, _G.iRCMainFrame, _G.iRCConnectionFrame,
+        _G.iNIFSettingsFrame, _G.iNIFRollTracker,
+        _G.iSTSettingsFrame, _G.iSTQuickMacroFrame,
+    }
+    for _, window in pairs(windows) do
+        if window:IsShown() then window:Hide() end
+    end
 end
 
 function iWR:SettingsToggle()
@@ -2089,7 +2093,6 @@ function iWR:SettingsToggle()
     if iWR.SettingsFrame and iWR.SettingsFrame:IsVisible() then
         iWR.SettingsFrame:Hide()
     elseif iWR.SettingsFrame then
-        CloseOtherAddonSettings()
         iWR.SettingsFrame:Show()
     end
 end
@@ -2100,7 +2103,6 @@ function iWR:SettingsOpen()
         return
     end
     if iWR.SettingsFrame then
-        CloseOtherAddonSettings()
         iWR.SettingsFrame:Show()
     end
 end

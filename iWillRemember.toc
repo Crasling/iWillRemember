@@ -1,6 +1,6 @@
 ## Interface: 16001
-## Title: |cffff9716iWillRemember |cFF00FF00v0.24.10|r
-## Version: 0.24.10
+## Title: |cffff9716iWillRemember |cFF00FF00v0.24.11|r
+## Version: 0.24.11
 ## Notes: |cffff9716Personalized Player Notes Addon|n|cFFFF0000Never forget again.|r
 ## Notes-zhCN: |cffff9716自定义玩家备忘录|n|cFFFF0000记住 ta 是谁|r
 ## Author: Crasling

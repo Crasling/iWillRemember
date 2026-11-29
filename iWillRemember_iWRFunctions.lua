@@ -892,14 +892,14 @@ function iWR:CheckGuildWatchlist(databaseKey, guildName, playerName, playerRealm
     iWR:UpdateTargetFrame()
 end
 
-function iWR:HandleGroupRosterUpdate(wasInGroup)
-    local isInGroup = IsInGroup() -- Check if the player is currently in a group
-    if not isInGroup and wasInGroup then
+function iWR:HandleGroupRosterUpdate(wasInGroup, isInGroup)
+    if isInGroup == nil then isInGroup = iWR:SharingCall(IsInGroup) end
+    if isInGroup == false and wasInGroup then
         -- Player has left the group, wipe warned players and session log tracker
         wipe(iWR.WarnedPlayers)
         iWR:EndGroupLogSession()
         iWR:DebugMsg("Player has left the group. Warned players list wiped.", 3)
-    else
+    elseif isInGroup == true then
         iWR:CheckGroupMembersAgainstDatabase()
         iWR:LogGroupMembers()
     end
@@ -907,31 +907,25 @@ end
 
 
 function iWR:CheckGroupMembersAgainstDatabase()
-    local numGroupMembers = GetNumGroupMembers()
-    local isInRaid = IsInRaid()
+    local numGroupMembers = iWR:SharingCall(GetNumGroupMembers)
+    local isInRaid = iWR:SharingCall(IsInRaid)
+    if type(numGroupMembers) ~= "number" or type(isInRaid) ~= "boolean" then return end
     local matches = {}
-    local playerName = iWR:GetUnitPlayerIdentity("player") -- Current player's full Forever name
+    local playerKey = iWR:GetPlayerDatabaseKey(iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, "player"))
 
     local maxPartyIndex = isInRaid and numGroupMembers or (numGroupMembers - 1)
 
-    for i = 1, maxPartyIndex do
+    for i = 1, math.min(40, maxPartyIndex) do
         local unitID = isInRaid and "raid" .. i or "party" .. i
-        local targetName, targetRealm = UnitName(unitID)
-        local targetIdentity = targetName and iWR:GetPlayerDatabaseKey(targetName, targetRealm)
+        local targetName, targetRealm = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, unitID)
+        local databaseKey, capitalizedName, capitalizedRealm
+        if type(targetName) == "string" and targetName ~= UNKNOWNOBJECT and targetName ~= "Unknown" then
+            databaseKey, capitalizedName, capitalizedRealm = iWR:GetPlayerDatabaseKey(targetName, targetRealm)
+        end
 
-        if not targetName then
-            iWR:DebugMsg("Could not retrieve name for unitID: " .. unitID, 2)
-        elseif targetIdentity and not iWR.WarnedPlayers[targetIdentity] then
-            iWR.WarnedPlayers[targetIdentity] = true
-
-            if targetRealm == "" or targetRealm == nil then
-                targetRealm = iWR.CurrentRealm
-            end
-
-            local capitalizedName, capitalizedRealm = iWR:FormatNameAndRealm(targetName, targetRealm)
-            local databaseKey = capitalizedName .. "-" .. capitalizedRealm
-
-            if not iWR:IsSamePlayerName(playerName, targetName) then
+        if databaseKey and not iWR.WarnedPlayers[databaseKey] then
+            iWR.WarnedPlayers[databaseKey] = true
+            if playerKey ~= databaseKey then
                 if iWRDatabase[databaseKey] then
                     local data = iWR:GetDatabaseEntry(databaseKey)
                     if data and next(data) ~= nil then
@@ -943,11 +937,13 @@ function iWR:CheckGroupMembersAgainstDatabase()
                     end
                 else
                     -- Guild Watchlist: auto-import if group member's guild is watched
-                    local guildName = GetGuildInfo(unitID)
-                    if guildName and iWRSettings.GuildWatchlist and iWRSettings.GuildWatchlist[guildName] then
-                        local _, classToken = UnitClass(unitID)
-                        local _, raceToken = UnitRace(unitID)
-                        iWR:CheckGuildWatchlist(databaseKey, guildName, capitalizedName, capitalizedRealm, classToken, raceToken, UnitFactionGroup(unitID))
+                    local watchlist = iWRSettings.GuildWatchlist
+                    local guildName = watchlist and next(watchlist) and iWR:SharingCall(GetGuildInfo, unitID)
+                    if guildName and watchlist[guildName] then
+                        local _, classToken = iWR:SharingCall(UnitClass, unitID)
+                        local _, raceToken = iWR:SharingCall(UnitRace, unitID)
+                        iWR:CheckGuildWatchlist(databaseKey, guildName, capitalizedName, capitalizedRealm, classToken, raceToken or "",
+                            iWR:SharingCall(UnitFactionGroup, unitID) or "")
                         -- Check if auto-imported with negative type for warning
                         if iWRDatabase[databaseKey] then
                             local data = iWR:GetDatabaseEntry(databaseKey)
@@ -2176,6 +2172,14 @@ end
 -- ╰────────────────────────────╯
 function iWR:MenuOpen(menuName, classToken, raceToken)
     if not iWR.State.InCombat then
+        local issv = _G.issecretvalue
+        if issv and issv(menuName) then menuName = nil end
+        local draft = self.AddonMenuNoteDraft
+        if draft and (not menuName or self:IsSamePlayerName(menuName, draft.name)) then
+            self.AddonMenuNoteDraft = nil
+            self:RestoreCombatNoteDraft(draft)
+            return
+        end
         iWRPanel:Show()
         local lookupName, lookupRealm
 
@@ -2183,12 +2187,6 @@ function iWR:MenuOpen(menuName, classToken, raceToken)
         -- The compact editor only contains text fields, so this lets CreateNote
         -- retain the race/class icons after the note is saved.
         iWR.PendingNoteIdentity = nil
-
-        -- Retail 12.0+: contextData values can be secret strings — treat as empty
-        local issv = _G.issecretvalue
-        if issv and menuName and issv(menuName) then
-            menuName = nil
-        end
 
         local rawTargetName = UnitName("target")
         local targetName = iWR:GetUnitPlayerIdentity("target")

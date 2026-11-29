@@ -2,6 +2,12 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.24.11 - Group Log & Note Drafts
+--------------------------------------------------------------------------------
+[IMPROVED] Group warnings and the Group Log refresh less often when battleground rosters change quickly.
+[IMPROVED] Resume your draft after switching addon menus, even if you opened another player's note.
+[FIXED] Group warnings and the Group Log use full Forever names when WoW provides them.
+
 v0.24.10 - Translations
 --------------------------------------------------------------------------------
 [ADDED] Simplified Chinese translation.

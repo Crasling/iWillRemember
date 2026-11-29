@@ -15,7 +15,12 @@ env.UnitName = function(unit)
     if unit == "player" then return state.name end
     local index = tonumber(unit:match("%d+"))
     if raid and index == #members + 1 then return state.name end
+    if members[index] == "First Player" then return "First" end
     return members[index]
+end
+env.GetUnitName = function(unit, fullName)
+    if fullName and env.UnitName(unit) == "First" then return "First Player" end
+    return env.UnitName(unit)
 end
 env.UnitExists = function(unit) return env.UnitName(unit) ~= nil end
 env.UnitIsUnit = function(unit) return env.UnitName(unit) == state.name end
@@ -31,6 +36,25 @@ local function log() addon:LogGroupMembers(); return env.iWRMemory.GroupLog end
 local entries = log()
 assert(#entries == 2 and #entries[1].visits == 1, "one row per group member")
 local first, second = entries[1], entries[2]
+assert(first.name == "First Player", "a roster entry keeps the full name when UnitName returns only the first name")
+
+local functionSource = assert(io.open("iWillRemember_iWRFunctions.lua", "rb"))
+local warningSource = functionSource:read("*a"):gsub("\r\n", "\n")
+functionSource:close()
+for _, method in ipairs({ "CheckGroupMembersAgainstDatabase", "GetDatabaseEntry" }) do
+    local body = assert(warningSource:match("(function iWR:" .. method .. "%b().-\nend)"))
+    assert(load("local L = iWR.L\n" .. body, method, "t", env))()
+end
+addon.WarnedPlayers, addon.Colors[-10], addon.L.GroupWarning = {}, "|cffff0000", "Group warning:"
+env.iWRDatabase["First Player-Forever"] = { "Saved note", -10, 0, "First Player", "", "", "Forever" }
+local warned
+function addon:ShowNotificationPopup(matches) warned = matches end
+function addon:GetTypeName() return "Hated" end
+env.print = function() end
+addon:CheckGroupMembersAgainstDatabase()
+assert(warned and #warned == 1 and warned[1].note == "Saved note", "group warnings use the full saved name too")
+env.iWRDatabase["First Player-Forever"] = nil
+
 log(); log()
 assert(#entries == 2 and #first.visits == 1, "repeated roster events do not duplicate rows or visits")
 zone = "Durotar"; log()
@@ -170,3 +194,41 @@ assert(not row.visitLines[7].shown, "reusing a row with fewer visits hides the p
 row.dismissBtn.scripts.OnClick()
 assert(#entries == 0, "dismiss removes the intended session row")
 print("PASS: actual Group Log expand, collapse, and dismiss controls")
+
+local battleground = fixture.client("Battleground Owner")
+local bgEnv, bgAddon = battleground.env, battleground.addon
+local inGroup, instanceType = true, "pvp"
+local checks, leaves, groupReads, guildReads, friendReads = 0, 0, 0, 0, 0
+bgEnv.IsInGroup = function() return inGroup end
+bgEnv.IsInInstance = function() return instanceType ~= "none", instanceType end
+bgEnv.GetNumGuildMembers = function() guildReads = guildReads + 1; return 0 end
+bgEnv.BNGetNumFriends = function() friendReads = friendReads + 1; return 0 end
+bgEnv.GetNumSubgroupMembers = function() groupReads = groupReads + 1; return 0 end
+bgEnv.C_BattleNet = {}
+bgEnv.hooksecurefunc = function() end
+function bgAddon:HandleGroupRosterUpdate(wasGrouped, groupedNow)
+    if groupedNow then checks = checks + 1
+    elseif wasGrouped then leaves = leaves + 1 end
+end
+assert(loadfile("iWillRemember_EventHandler.lua", "t", bgEnv))()
+for _ = 1, 40 do
+    battleground:event("GROUP_ROSTER_UPDATE")
+    battleground:event("RAID_ROSTER_UPDATE")
+end
+assert(checks == 0 and groupReads == 0 and guildReads == 0 and friendReads == 0,
+    "a battleground burst queues the group check and keeps guild and friend lookups separate")
+fixture.advance(2.1)
+assert(checks == 1 and groupReads == 1 and guildReads == 0 and friendReads == 0,
+    "one group check and one group sharing scan run for a full burst")
+battleground:event("GUILD_ROSTER_UPDATE")
+assert(guildReads == 1 and friendReads == 1, "guild and friend discovery can still refresh independently")
+battleground:event("GROUP_ROSTER_UPDATE")
+inGroup = false
+battleground:event("GROUP_ROSTER_UPDATE")
+assert(leaves == 1, "leaving the raid clears the active group without waiting for the batch")
+fixture.advance(2.1)
+assert(checks == 1 and leaves == 1, "a cancelled batch cannot revisit the departed roster")
+inGroup, instanceType = true, "none"
+battleground:event("GROUP_ROSTER_UPDATE")
+assert(checks == 2, "ordinary party changes still run immediately")
+print("PASS: battleground roster bursts coalesce, group leaves stay immediate, and sharing skips unrelated roster reads")

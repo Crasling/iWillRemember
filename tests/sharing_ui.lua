@@ -154,3 +154,33 @@ assert(sharingRefreshes == 2 and backupRefreshes == 2 and statRefreshes == 2,
     "opening and reopening Settings refreshes sharing, backups, and statistics")
 assert(env.checkboxRefs.DataSharing.checked == true, "opening Settings also refreshes checkbox state")
 print("PASS: sharing-page controls, Settings reopen, button diagnostics, skipped actions, and Debug Mode gating")
+
+local editorSource = read("iWillRemember_Frames.lua")
+for _, method in ipairs({ "CaptureCombatNoteDraft", "RestoreCombatNoteDraft", "HideNoteEditorForAddonMenu",
+    "MenuOpen", "MenuClose", "FormatNameAndRealm" }) do
+    local body = editorSource:match("(function iWR:" .. method .. "%b().-\nend)")
+        or assert(functions:match("(function iWR:" .. method .. "%b().-\nend)"))
+    assert(load("local L = iWR.L\n" .. body, method, "t", env))()
+end
+addon.L.DefaultNameInput, addon.L.DefaultNoteInput = "Enter name", "Enter note"
+env.iWRPanel, env.iWRNameInput, env.iWRNoteInput = widget("Frame"), widget("EditBox"), widget("EditBox")
+env.currentInputIdentity = { class = "PALADIN", race = "HUMAN", faction = "Alliance" }
+env.currentSliderValue, env.isPersonalNote = -10, true
+env.UnitExists = function() return false end
+function addon:SetSliderValue(value) env.currentSliderValue = value end
+function addon:SetPersonalCheckbox(value) env.isPersonalNote = value end
+env.iWRNameInput:SetText("Draft Player")
+env.iWRNoteInput:SetText("Unfinished note")
+addon:HideNoteEditorForAddonMenu()
+assert(not env.iWRPanel:IsShown() and addon.AddonMenuNoteDraft.note == "Unfinished note")
+addon:MenuOpen("Another Player")
+assert(env.iWRNameInput:GetText() == "Another Player" and addon.AddonMenuNoteDraft.name == "Draft Player",
+    "opening a different player leaves the suspended draft available")
+addon:MenuClose()
+addon:MenuOpen()
+assert(env.iWRPanel:IsShown() and not addon.AddonMenuNoteDraft and env.iWRNameInput:GetText() == "Draft Player"
+    and env.iWRNoteInput:GetText() == "Unfinished note" and env.currentSliderValue == -10 and env.isPersonalNote,
+    "reopening the editor restores the draft once with its rating and personal setting")
+assert(addon.PendingNoteIdentity.class == "PALADIN" and addon.PendingNoteIdentity.race == "HUMAN"
+    and addon.PendingNoteIdentity.faction == "Alliance", "the restored draft keeps the known player details")
+print("PASS: switching addon menus preserves a draft while opening a different player and restores its fields.")

@@ -698,7 +698,7 @@ end
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "CAN_LOCAL_WHISPER_TARGET_RESPONSE", "WHO_LIST_UPDATE", "PLAYER_LOGOUT",
     "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "GAME_RULES_CHANGED", "ACTIVE_GAME_MODE_UPDATED",
-    "GROUP_ROSTER_UPDATE", "GUILD_ROSTER_UPDATE", "BN_FRIEND_INFO_CHANGED", "CHAT_MSG_SYSTEM",
+    "GUILD_ROSTER_UPDATE", "BN_FRIEND_INFO_CHANGED", "CHAT_MSG_SYSTEM",
     "CHAT_MSG_GUILD", "CHAT_MSG_PARTY", "CHAT_MSG_RAID", "CHAT_MSG_SAY", "CHAT_MSG_CHANNEL", "CHAT_MSG_WHISPER" }) do
     local valid = not C_EventUtils or iWR:SharingCall(C_EventUtils.IsEventValid, event)
     if valid then pcall(events.RegisterEvent, events, event) end
@@ -722,7 +722,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         iWR:ActivateSharingRuleset()
         iWR:PumpSharingWho()
         iWR:ProcessRemoveRequestQueue()
-    elseif event == "GROUP_ROSTER_UPDATE" or event == "GUILD_ROSTER_UPDATE" or event == "BN_FRIEND_INFO_CHANGED" then
+    elseif event == "GUILD_ROSTER_UPDATE" or event == "BN_FRIEND_INFO_CHANGED" then
         iWR:RefreshSharingRoster()
     else iWR:OnSharingPresenceEvent(event, ...) end
 end)

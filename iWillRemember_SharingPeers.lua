@@ -1,7 +1,7 @@
 -- Only explicit whitelist entries may become sharing peers. Native presence
 -- checks and paced Who searches never send chat whispers to discover a name.
 local known, checks, whoQueue = {}, {}, {}
-local whoActive, nextWhoAt, rosterAt = nil, 0, -100
+local whoActive, nextWhoAt, rosterAt, groupRosterAt = nil, 0, -100, -100
 local MAX_CONTACTS, PRESENCE_TTL = 100, 20
 
 local function now() return GetTime() end
@@ -99,9 +99,7 @@ local function remember(name, playerGuid, online)
     if contact and entry.guid then contact.guid = entry.guid end
 end
 
-function iWR:RefreshSharingRoster()
-    if now() - rosterAt < 2 then return end
-    rosterAt = now()
+local function refreshSharingGroup(addon)
     local units = { "target", "mouseover" }
     local raid = safe(IsInRaid)
     local count = safe(raid and GetNumGroupMembers or GetNumSubgroupMembers) or 0
@@ -109,11 +107,21 @@ function iWR:RefreshSharingRoster()
     for index = 1, math.min(40, count) do units[#units + 1] = (raid and "raid" or "party") .. index end
     for _, unit in ipairs(units) do
         if safe(UnitIsPlayer, unit) then
-            local name = safe(self.GetUnitPlayerIdentity, self, unit)
+            local name = safe(addon.GetUnitPlayerIdentity, addon, unit)
             if name then remember(name, safe(UnitGUID, unit), safe(UnitIsConnected, unit)) end
         end
     end
-    count = safe(GetNumGuildMembers) or 0
+end
+
+function iWR:RefreshSharingRoster(groupOnly)
+    local time = now()
+    if time - groupRosterAt >= 2 then
+        groupRosterAt = time
+        refreshSharingGroup(self)
+    end
+    if groupOnly or time - rosterAt < 2 then return end
+    rosterAt = time
+    local count = safe(GetNumGuildMembers) or 0
     if type(count) ~= "number" then count = 0 end
     for index = 1, math.min(1000, count) do
         local name, _, _, _, _, _, _, _, online, _, _, _, _, _, _, _, playerGuid = safe(GetGuildRosterInfo, index)
@@ -168,6 +176,7 @@ end
 
 function iWR:ResetSharingPresence()
     known, checks, whoQueue, whoActive, rosterAt, nextWhoAt = {}, {}, {}, nil, -100, 0
+    groupRosterAt = -100
     self.sharingWhoScheduled = nil
 end
 

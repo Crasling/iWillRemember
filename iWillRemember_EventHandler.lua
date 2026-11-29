@@ -65,12 +65,39 @@ groupFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 groupFrame:RegisterEvent("RAID_ROSTER_UPDATE")
 
 local wasInGroup = false
+local pendingPvPRoster
+
+local function refreshGroupRoster(inGroup)
+    pendingPvPRoster = nil
+    if iWR.HandleGroupRosterUpdate then
+        iWR:HandleGroupRosterUpdate(wasInGroup, inGroup)
+    end
+    wasInGroup = inGroup
+    if inGroup then iWR:RefreshSharingRoster(true) end
+end
 
 groupFrame:SetScript("OnEvent", function()
-    if iWR.HandleGroupRosterUpdate then
-        iWR:HandleGroupRosterUpdate(wasInGroup)
+    local inGroup = iWR:SharingCall(IsInGroup)
+    if type(inGroup) ~= "boolean" then return end
+    if not inGroup then
+        refreshGroupRoster(false)
+        return
     end
-    wasInGroup = IsInGroup()
+    local inInstance, instanceType = iWR:SharingCall(IsInInstance)
+    if inInstance and (instanceType == "pvp" or instanceType == "arena") then
+        wasInGroup = true
+        if pendingPvPRoster then return end
+        local batch = {}
+        pendingPvPRoster = batch
+        C_Timer.After(2, function()
+            if pendingPvPRoster ~= batch then return end
+            pendingPvPRoster = nil
+            local stillGrouped = iWR:SharingCall(IsInGroup)
+            if type(stillGrouped) == "boolean" then refreshGroupRoster(stillGrouped) end
+        end)
+    else
+        refreshGroupRoster(inGroup)
+    end
 end)
 
 ----------------------------------------------------------------

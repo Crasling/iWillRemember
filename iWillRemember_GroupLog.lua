@@ -91,7 +91,7 @@ function iWR:LogGroupMembers()
     local lookup = self:NormalizeGroupLog()
     for index = 1, math.min(40, raid and count or count - 1) do
         local unit = (raid and "raid" or "party") .. index
-        local name, realm = safe(UnitName, unit)
+        local name, realm = safe(self.GetUnitPlayerIdentity, self, unit)
         if type(name) == "string" and name ~= UNKNOWNOBJECT and name ~= "Unknown"
             and safe(UnitExists, unit) == true and safe(UnitIsUnit, unit, "player") == false then
             local id, displayName, displayRealm = self:GetPlayerDatabaseKey(name, realm)
@@ -121,7 +121,7 @@ function iWR:LogGroupMembers()
             end
         end
     end
-    self:PruneGroupLog()
+    self:PruneGroupLog(true)
 end
 
 function iWR:UpdateGroupLogZone()
@@ -141,9 +141,9 @@ function iWR:OnGroupLogWorldEvent(event, initialLogin, reloading)
     self:LogGroupMembers()
 end
 
-function iWR:PruneGroupLog()
+function iWR:PruneGroupLog(alreadyNormalized)
     if not iWRMemory then return end
-    self:NormalizeGroupLog()
+    if not alreadyNormalized then self:NormalizeGroupLog() end
     while #iWRMemory.GroupLog > self.CONSTANTS.MAX_GROUP_LOG_ENTRIES do
         table.remove(iWRMemory.GroupLog, 1)
     end
