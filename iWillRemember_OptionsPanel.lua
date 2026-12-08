@@ -43,6 +43,64 @@ local function StyleSettingsButton(button, destructive)
 end
 iWR.StyleSettingsButton = StyleSettingsButton
 
+local SETTINGS_NAME_ROW_HEIGHT = 28
+local SETTINGS_NAME_ROW_INSET = 8
+local SETTINGS_NAME_REMOVE_WIDTH = 22
+local SETTINGS_NAME_REMOVE_GAP = 4
+
+local function CreateSettingsNameRow(parent, index, onRemove)
+    local row = CreateFrame("Frame", nil, parent)
+    local y = -(index - 1) * SETTINGS_NAME_ROW_HEIGHT
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
+    row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y)
+    row:SetHeight(SETTINGS_NAME_ROW_HEIGHT)
+
+    local divider = row:CreateTexture(nil, "BACKGROUND")
+    divider:SetHeight(1)
+    divider:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+    divider:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+    divider:SetColorTexture(0.35, 0.26, 0.15, 0.4)
+
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetPoint("LEFT", row, "LEFT", SETTINGS_NAME_ROW_INSET, 0)
+    row.label:SetJustifyH("LEFT")
+    row.label:SetWordWrap(false)
+
+    local remove = CreateFrame("Button", nil, row)
+    remove:SetSize(SETTINGS_NAME_REMOVE_WIDTH, 22)
+    remove:SetPoint("LEFT", row.label, "RIGHT", SETTINGS_NAME_REMOVE_GAP, 0)
+    remove.text = remove:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    remove.text:SetPoint("CENTER")
+    remove.text:SetText("×")
+    remove.text:SetTextColor(0.66, 0.61, 0.51)
+    remove:SetScript("OnEnter", function(self)
+        self.text:SetTextColor(1, 0.40, 0.32)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["MyCharsRemove"]:format(row.displayName))
+        GameTooltip:Show()
+    end)
+    remove:SetScript("OnLeave", function(self)
+        self.text:SetTextColor(0.66, 0.61, 0.51)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    remove:SetScript("OnClick", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        self.text:SetTextColor(0.66, 0.61, 0.51)
+        onRemove(row)
+    end)
+    row.remove = remove
+    return row
+end
+
+local function SetSettingsNameRowText(row, name, width, statusWidth)
+    local available = width - 2 * SETTINGS_NAME_ROW_INSET - SETTINGS_NAME_REMOVE_WIDTH - SETTINGS_NAME_REMOVE_GAP
+    if statusWidth then available = available - statusWidth - SETTINGS_NAME_ROW_INSET end
+    if row.displayName == name and row.nameSpace == available then return end
+    row.displayName, row.nameSpace = name, available
+    row.label:SetText(name)
+    row.label:SetWidth(math.max(1, math.min(math.ceil(row.label:GetUnboundedStringWidth()), available)))
+end
+
 local function CreateAppearanceReset(parent, hint, onClick)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(44, 24)
@@ -109,6 +167,7 @@ local function StyleSettingsScroll(scrollFrame)
     bar:GetThumbTexture():SetVertexColor(0.72, 0.48, 0.17, 1)
     bar:GetThumbTexture():SetAlpha(1)
 end
+iWR.StyleSettingsScroll = StyleSettingsScroll
 
 local function CreateSectionHeader(parent, text, yOffset)
     local header = CreateFrame("Frame", nil, parent, "BackdropTemplate")
@@ -976,74 +1035,62 @@ function iWR:CreateOptionsPanel()
 
     -- My Characters (for Mine/Friends filter)
     y = y - 8
-    _, y = CreateSectionHeader(generalContent, "My Characters", y)
+    _, y = CreateSectionHeader(generalContent, L["MyCharsHeader"], y)
+    _, y = CreateInfoText(generalContent, L["MyCharsDescription"], y, "GameFontDisableSmall")
 
-    local myCharsInfo
-    myCharsInfo, y = CreateInfoText(generalContent,
-        "|cFF808080Characters registered for the Mine/Friends database filter. Remove names that aren't yours.|r", y, "GameFontDisableSmall")
+    local characterListTop = y
+    local characterList = CreateFrame("Frame", nil, generalContent)
+    characterList:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, characterListTop)
+    characterList:SetPoint("TOPRIGHT", generalContent, "TOPRIGHT", -20, characterListTop)
+    local emptyCharacters = characterList:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    emptyCharacters:SetPoint("TOPLEFT", SETTINGS_NAME_ROW_INSET, -5)
+    emptyCharacters:SetText(L["MyCharsEmpty"])
 
-    -- Character list panel
-    local mcPanel = CreateFrame("Frame", nil, generalContent, "BackdropTemplate")
-    mcPanel:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, y)
-    mcPanel:SetSize(250, 80)
-    mcPanel:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 12,
-        insets = {left = 3, right = 3, top = 3, bottom = 3},
-    })
-    StyleSettingsSurface(mcPanel)
+    local chatOutput = CreateFrame("Frame", nil, generalContent)
+    chatOutput:SetPoint("TOPLEFT", characterList, "BOTTOMLEFT", -20, -12)
+    chatOutput:SetPoint("TOPRIGHT", characterList, "BOTTOMRIGHT", 20, -12)
 
-    local mcText = mcPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    mcText:SetPoint("TOPLEFT", mcPanel, "TOPLEFT", 8, -6)
-    mcText:SetWidth(230)
-    mcText:SetJustifyH("LEFT")
-
+    local characterRows, displayedCharacters = {}, nil
     local function UpdateMyCharsDisplay()
-        local t = {}
-        for name in pairs(iWRSettings.MyCharacters or {}) do
-            table.insert(t, "|cFF00FF00\226\128\162|r " .. name)
+        displayedCharacters = iWRSettings.MyCharacters
+        local names = {}
+        for name in pairs(displayedCharacters or {}) do names[#names + 1] = name end
+        table.sort(names)
+        for index, name in ipairs(names) do
+            local row = characterRows[index]
+            if not row then
+                row = CreateSettingsNameRow(characterList, index, function(item)
+                    local characters = iWRSettings.MyCharacters
+                    if characters and characters == displayedCharacters and characters[item.displayName] then
+                        characters[item.displayName] = nil
+                        iWR:SaveRulesetStorage()
+                        if iWRDatabaseFrame and iWRDatabaseFrame:IsShown() then iWR:PopulateDatabase() end
+                    end
+                    UpdateMyCharsDisplay()
+                end)
+                characterRows[index] = row
+            end
+            SetSettingsNameRowText(row, name, contentWidth - 40)
+            row:Show()
         end
-        table.sort(t)
-        if #t == 0 then
-            mcText:SetText("|cFF808080No characters registered.|r")
-        else
-            mcText:SetText(table.concat(t, "\n"))
+        for index = #names + 1, #characterRows do characterRows[index]:Hide() end
+        emptyCharacters:SetShown(#names == 0)
+        local listHeight = math.max(#names, 1) * SETTINGS_NAME_ROW_HEIGHT
+        characterList:SetHeight(listHeight)
+        generalContent:SetHeight(-characterListTop + listHeight + 12 + chatOutput:GetHeight() + 20)
+        local scroll = scrollFrames[1]
+        scroll:UpdateScrollChildRect()
+        if scroll:GetVerticalScroll() > scroll:GetVerticalScrollRange() then
+            scroll:SetVerticalScroll(scroll:GetVerticalScrollRange())
         end
-        -- Resize panel to fit content
-        local lineCount = math.max(#t, 1)
-        mcPanel:SetHeight(math.max(lineCount * 14 + 14, 30))
     end
 
-    UpdateMyCharsDisplay()
-
-    -- Remove dropdown
-    local mcRemoveLabel = generalContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    mcRemoveLabel:SetPoint("TOPLEFT", mcPanel, "TOPRIGHT", 20, -4)
-    mcRemoveLabel:SetText(L["MyCharsRemove"])
-
-    local mcRemoveDropdown = CreateSettingsDropdown(generalContent, 230,
-        function()
-            local names = {}
-            for name in pairs(iWRSettings.MyCharacters or {}) do names[#names + 1] = name end
-            table.sort(names)
-            return names
-        end,
-        function() return nil end,
-        function(name)
-            iWRSettings.MyCharacters[name] = nil
-            UpdateMyCharsDisplay()
-        end, L["SettingsChooseCharacter"])
-    mcRemoveDropdown:SetPoint("TOPLEFT", mcRemoveLabel, "BOTTOMLEFT", 0, -8)
-
-    y = y - math.max(mcPanel:GetHeight(), 60) - 12
-
     -- Section: Chat Output
-    _, y = CreateSectionHeader(generalContent, L["SectionChatOutput"], y - 6)
+    _, y = CreateSectionHeader(chatOutput, L["SectionChatOutput"], -6)
 
-    local generalChatCb = CreateFrame("CheckButton", nil, generalContent, "InterfaceOptionsCheckButtonTemplate")
+    local generalChatCb = CreateFrame("CheckButton", nil, chatOutput, "InterfaceOptionsCheckButtonTemplate")
     StyleSettingsCheckbox(generalChatCb)
-    generalChatCb:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, y)
+    generalChatCb:SetPoint("TOPLEFT", chatOutput, "TOPLEFT", 20, y)
     if not generalChatCb.Text then
         generalChatCb.Text = generalChatCb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         generalChatCb.Text:SetPoint("LEFT", generalChatCb, "RIGHT", 4, 0)
@@ -1059,9 +1106,9 @@ function iWR:CreateOptionsPanel()
         local name = GetChatWindowInfo(i)
         if name and name ~= "" and not skipTabs[name] then
             local frameIndex = i
-            local cb = CreateFrame("CheckButton", nil, generalContent, "InterfaceOptionsCheckButtonTemplate")
+            local cb = CreateFrame("CheckButton", nil, chatOutput, "InterfaceOptionsCheckButtonTemplate")
             StyleSettingsCheckbox(cb)
-            cb:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, y)
+            cb:SetPoint("TOPLEFT", chatOutput, "TOPLEFT", 20, y)
             if not cb.Text then
                 cb.Text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                 cb.Text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
@@ -1075,7 +1122,9 @@ function iWR:CreateOptionsPanel()
         end
     end
 
-    scrollChildren[1]:SetHeight(math.abs(y) + 20)
+    chatOutput:SetHeight(-y)
+    UpdateMyCharsDisplay()
+    generalContainer:HookScript("OnShow", UpdateMyCharsDisplay)
 
     -- ╭───────────────────────────────────────────────────────────────╮
     -- │                       Sync Tab Content                        │
@@ -1149,8 +1198,9 @@ function iWR:CreateOptionsPanel()
     content:SetSize(480, 240)
     list:SetScrollChild(content)
     local rows = {}
+    local statusWidth = 156
     local empty = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    empty:SetPoint("TOPLEFT", content, "TOPLEFT", 8, -8)
+    empty:SetPoint("TOPLEFT", content, "TOPLEFT", SETTINGS_NAME_ROW_INSET, -5)
     empty:SetText(L["WhitelistEmpty"])
 
     function iWR:RefreshSharingPanel()
@@ -1160,23 +1210,18 @@ function iWR:CreateOptionsPanel()
         for index, contact in ipairs(contacts) do
             local row = rows[index]
             if not row then
-                row = CreateFrame("Frame", nil, content, "BackdropTemplate")
-                row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(index - 1) * 34)
-                row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -(index - 1) * 34)
-                row:SetHeight(30)
-                StyleSettingsSurface(row)
-                row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                row.name:SetPoint("LEFT", row, "LEFT", 8, 0)
-                row.name:SetWidth(240)
-                row.name:SetJustifyH("LEFT")
+                row = CreateSettingsNameRow(content, index, function(item)
+                    if self:GetWhitelistEntry(item.displayName) == item.contact then
+                        self:RemoveSharingContact(item.displayName)
+                    else
+                        self:RefreshSharingPanel()
+                    end
+                end)
                 row.status = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-                row.status:SetPoint("RIGHT", row, "RIGHT", -35, 0)
-                row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-                StyleSettingsButton(row.remove)
-                row.remove:SetSize(22, 22)
-                row.remove:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-                row.remove:SetText("x")
-                row.remove:SetScript("OnClick", function() self:RemoveSharingContact(row.contact.name) end)
+                row.status:SetPoint("RIGHT", row, "RIGHT", -SETTINGS_NAME_ROW_INSET, 0)
+                row.status:SetWidth(statusWidth)
+                row.status:SetJustifyH("RIGHT")
+                row.status:SetWordWrap(false)
                 row:EnableMouse(true)
                 row:SetScript("OnEnter", function()
                     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
@@ -1187,23 +1232,35 @@ function iWR:CreateOptionsPanel()
                         or L["WhitelistNotSeen"], 0.7, 0.7, 0.7)
                     GameTooltip:Show()
                 end)
-                row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                row:SetScript("OnLeave", function()
+                    if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+                end)
                 rows[index] = row
             end
             row.contact = contact
-            row.name:SetText(contact.name)
+            SetSettingsNameRowText(row, contact.name, content:GetWidth(), statusWidth)
             local status = self:GetSharingPeerStatus(contact.name)
             row.status:SetText(status)
             if status == "iWR ready" then row.status:SetTextColor(0.2, 1, 0.3)
-            elseif status == "Offline" or status == "Different ruleset" then row.status:SetTextColor(1, 0.35, 0.25)
+            elseif status == "Offline" or status == "Unreachable" or status == "Send failed" or status == "Different ruleset" then
+                row.status:SetTextColor(1, 0.35, 0.25)
             else row.status:SetTextColor(0.75, 0.75, 0.75) end
             row:Show()
         end
         for index = #contacts + 1, #rows do rows[index]:Hide() end
-        content:SetHeight(math.max(240, #contacts * 34))
+        local height = math.max(list:GetHeight(), #contacts * SETTINGS_NAME_ROW_HEIGHT)
+        if content:GetHeight() ~= height then
+            content:SetHeight(height)
+            list:UpdateScrollChildRect()
+            local maxScroll = list:GetVerticalScrollRange()
+            if list:GetVerticalScroll() > maxScroll then list:SetVerticalScroll(maxScroll) end
+        end
     end
     syncContent:HookScript("OnShow", function() iWR:RefreshSharingPanel() end)
-    list:SetScript("OnSizeChanged", function(_, width) content:SetWidth(width) end)
+    list:SetScript("OnSizeChanged", function(_, width)
+        content:SetWidth(width)
+        iWR:RefreshSharingPanel()
+    end)
     local statusElapsed = 0
     syncContent:HookScript("OnUpdate", function(_, delta)
         statusElapsed = statusElapsed + delta
@@ -2013,6 +2070,7 @@ function iWR:CreateOptionsPanel()
     -- │                   Refresh Settings Panel                      │
     -- ╰───────────────────────────────────────────────────────────────╯
     function iWR:RefreshSettingsPanel()
+        UpdateMyCharsDisplay()
         RefreshLevelColorButtons()
         for key, cb in pairs(checkboxRefs) do
             if key == "ShowMinimapButton" then

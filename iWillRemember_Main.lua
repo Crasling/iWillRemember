@@ -28,6 +28,9 @@ iWR = LibStub("AceAddon-3.0"):NewAddon(
 )
 local L = LibStub("AceLocale-3.0"):GetLocale("iWR")
 iWR.L = L
+BINDING_HEADER_IWR = "iWillRemember"
+BINDING_NAME_IWR_TOGGLE_NOTE_EDITOR = L["BindingToggleNoteEditor"]
+BINDING_NAME_IWR_TOGGLE_DATABASE = L["BindingToggleDatabase"]
 LDBroker = LibStub("LibDataBroker-1.1")
 LDBIcon = LibStub("LibDBIcon-1.0")
 
@@ -37,19 +40,19 @@ LDBIcon = LibStub("LibDBIcon-1.0")
 iWR.CONSTANTS = {
     -- Timing
     LOGIN_SYNC_DELAY = 5,
-    SYNC_INTERVAL_HOURS = 3600,
+    SYNC_INTERVAL_SECONDS = 5 * 60,
     BACKUP_INTERVAL_HOURS = 3600,
     MIN_SYNC_INTERVAL = 2,
     
     -- Limits
-    MAX_NOTE_LENGTH = 99,
+    MAX_NOTE_BYTES = 1024,
     MAX_NAME_LENGTH = 40,
     MIN_NAME_LENGTH = 3,
     MAX_SEARCH_RESULTS = 7,
     CHUNK_SIZE = 240,
     
     -- UI
-    TOOLTIP_MAX_LINE_LENGTH = 30,
+    TOOLTIP_MAX_LINE_LENGTH = 40,
 
     -- Notes
     MAX_NOTES_PER_PLAYER = 10,

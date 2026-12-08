@@ -1,0 +1,15 @@
+<Bindings>
+    <Binding name="IWR_TOGGLE_NOTE_EDITOR" category="BINDING_HEADER_IWR">
+        if iWR and iWRPanel then
+            iWR:MenuToggle()
+        end
+    </Binding>
+    <Binding name="IWR_TOGGLE_DATABASE" category="BINDING_HEADER_IWR">
+        if iWR and iWRDatabaseFrame then
+            iWR:DatabaseToggle()
+            if iWRDatabaseFrame:IsShown() then
+                iWR:PopulateDatabase()
+            end
+        end
+    </Binding>
+</Bindings>

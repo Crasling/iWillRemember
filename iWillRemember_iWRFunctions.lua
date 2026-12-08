@@ -181,15 +181,10 @@ function iWR:GetDatabaseEntry(databaseKey)
 end
 
 function iWR:VerifyInputNote(Note)
-    if self:IsSharingSecret(Note) then return false end
-    if Note ~= L["DefaultNameInput"]
+    return not self:IsSharingSecret(Note) and type(Note) == "string"
+        and Note ~= L["DefaultNameInput"]
         and Note ~= L["DefaultNoteInput"]
-        and Note ~= ""
-        and Note ~= nil
-    then
-        return true
-    end
-    return false
+        and Note:find("%S") ~= nil
 end
 
 iWR.Theme = iWR.Theme or {
@@ -455,6 +450,9 @@ function iWR:AttachAutocomplete(editBox, provider, options)
 
     for index = 1, (options.maxResults or 5) do
         local button = CreateFrame("Button", nil, dropdown)
+        button:EnableMouse(true)
+        -- Accept before focus loss can hide the dropdown during a click.
+        button:RegisterForClicks("LeftButtonDown")
         button:SetPoint("TOPLEFT", dropdown, "TOPLEFT", 7, -6 - (index - 1) * 23)
         button:SetPoint("TOPRIGHT", dropdown, "TOPRIGHT", -7, -6 - (index - 1) * 23)
         button:SetHeight(23)
@@ -470,6 +468,10 @@ function iWR:AttachAutocomplete(editBox, provider, options)
     end
 
     local function UpdateSuggestions()
+        if not editBox:HasFocus() then
+            dropdown:Hide()
+            return
+        end
         local query = StripColorCodes(editBox:GetText() or ""):lower():match("^%s*(.-)%s*$") or ""
         local matches = {}
         if query ~= "" then
@@ -500,7 +502,7 @@ function iWR:AttachAutocomplete(editBox, provider, options)
                 button.text:SetText(label)
             end
         end
-        dropdown:SetShown(editBox:HasFocus() and query ~= "" and matches[1] ~= nil)
+        dropdown:SetShown(matches[1] ~= nil)
     end
 
     editBox:HookScript("OnTextChanged", function(self)
@@ -512,6 +514,7 @@ function iWR:AttachAutocomplete(editBox, provider, options)
             if not self:HasFocus() and not IsMouseOverFrame(dropdown) then dropdown:Hide() end
         end)
     end)
+    editBox:HookScript("OnHide", function() dropdown:Hide() end)
     editBox:SetScript("OnEscapePressed", function(self)
         dropdown:Hide()
         self:ClearFocus()
@@ -728,15 +731,7 @@ function iWR:AddNoteToGameTooltip(self, ...)
         GameTooltip:AddLine(L["NoteToolTip"] .. icon .. iWR.Colors[typeIndex] .. " " .. typeText .. "|r " .. icon)
     end
 
-    if note and note ~= "" then
-        if #note <= 30 then
-            GameTooltip:AddLine(L["DetailNote"] .. " " .. iWR.Colors[data[2]] .. note, 1, 0.82, 0) -- Add note in tooltip
-        else
-            local firstLine, secondLine = iWR:splitOnSpace(note, 30) -- Split text on the nearest space
-            GameTooltip:AddLine(L["DetailNote"] .. " " .. iWR.Colors[data[2]] .. firstLine, 1, 0.82, 0) -- Add first line
-            GameTooltip:AddLine(iWR.Colors[data[2]] .. secondLine, 1, 0.82, 0) -- Add second line
-        end
-    end
+    iWR:AddNotePreviewToTooltip(self, note, iWR.Colors[typeIndex], L["DetailNote"] .. " ")
 
     if author and date and iWRSettings.TooltipShowAuthor then
         GameTooltip:AddLine(iWR.Colors.Default .. L["DetailAuthor"] .. " " .. iWR.Colors[typeIndex] .. author .. iWR.Colors.Default .. " (" .. date .. ")")
@@ -815,7 +810,10 @@ function iWR:ShowNotificationPopup(matches)
             -- Add note text
             local noteText = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             noteText:SetPoint("TOP", playerInfo, "BOTTOM", 0, -5)
-            noteText:SetText(L["DetailNote"] .. " " .. iWR.Colors.Yellow .. match.note .. "|r")
+            local preview = self:GetNotePreview(match.note, self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH * 2):gsub("|", "||")
+            noteText:SetWidth(500)
+            noteText:SetWordWrap(true)
+            noteText:SetText(L["DetailNote"] .. " " .. iWR.Colors.Yellow .. preview .. "|r")
             noteText:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
 
             lastElement = noteText
@@ -1248,13 +1246,38 @@ end
 -- ╭────────────────────────────────────────╮
 -- │      Function: Add new line if long    │
 -- ╰────────────────────────────────────────╯
-function iWR:splitOnSpace(text, maxLength)
-    -- Find the position of the last space within the maxLength
-    local spacePos = text:sub(1, maxLength):match(".*() ")
-    if not spacePos then
-        spacePos = maxLength -- If no space is found, split at maxLength
+function iWR:GetNotePreview(note, maxLength)
+    if self:IsSharingSecret(note) or type(note) ~= "string" then return "" end
+    local text = StripColorCodes(note):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    text = text:gsub("%s+", " "):match("^%s*(.-)%s*$")
+    local count, cutoff = 0, 1
+    for position in text:gmatch("()[^\128-\191]") do
+        count = count + 1
+        if count == maxLength - 2 then cutoff = position end
+        if count > maxLength then return text:sub(1, cutoff - 1):gsub("%s+$", "") .. "..." end
     end
-    return text:sub(1, spacePos), text:sub(spacePos + 1)
+    return text
+end
+
+function iWR:AddNotePreviewToTooltip(tooltip, note, color, prefix)
+    local lineLength = self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH
+    local text = self:GetNotePreview(note, lineLength * 2 - 5)
+    if text == "" then return end
+
+    local count, split = 0, #text + 1
+    for position in text:gmatch("()[^\128-\191]") do
+        count = count + 1
+        if count > lineLength then split = position; break end
+    end
+    local first = text:sub(1, split - 1)
+    if split <= #text then
+        local space = first:match(".*() ")
+        if space and #first - space < 5 then split, first = space + 1, first:sub(1, space - 1) end
+    end
+    local second = text:sub(split):gsub("^%s+", "")
+    color = color or self.Colors.Default or ""
+    tooltip:AddLine((prefix or "") .. color .. first:gsub("|", "||") .. "|r", 1, 0.82, 0)
+    if second ~= "" then tooltip:AddLine(color .. second:gsub("|", "||") .. "|r", 1, 0.82, 0) end
 end
 
 -- ╭──────────────────────────────────────────────╮
@@ -1314,8 +1337,10 @@ function iWR:SetTargetingFrame()
     local databaseKey, targetName, targetRealm = iWR:GetPlayerDatabaseKey(iWR:GetUnitPlayerIdentity("target"))
     if not databaseKey then return end
 
+    local typingName = iWRNameInput and iWRNameInput:HasFocus()
+
     -- Reset note input if Discord link is set (guard for panel not yet created)
-    if iWRNoteInput and iWRNoteInput:GetText() == L["DiscordLink"] then
+    if not typingName and iWRNoteInput and iWRNoteInput:GetText() == L["DiscordLink"] then
         iWRNoteInput:SetText(L["DefaultNoteInput"])
     end
 
@@ -1351,13 +1376,14 @@ function iWR:SetTargetingFrame()
                     [13] = race or "",                      -- [13] Race token
                 }
             else
-                if iWRNameInput then
+                if not typingName and iWRNameInput then
                     iWRNameInput:SetText(class and iWR:ColorizePlayerNameByClass(targetName, class) or targetName)
                 end
                 -- Reset menu fields if open (target not in database)
-                if iWRPanel and iWRPanel:IsVisible() then
+                if not typingName and iWRPanel and iWRPanel:IsVisible() then
                     if iWRNoteInput then iWRNoteInput:SetText(L["DefaultNoteInput"]) end
                     if iWR.SetSliderValue then iWR:SetSliderValue(0) end
+                    if iWR.SetPersonalCheckbox then iWR:SetPersonalCheckbox(false) end
                 end
                 if targetRealm == iWR.CurrentRealm then
                     iWR:DebugMsg("Target [|r" .. (iWR.Colors.Classes[class] or iWR.Colors.Gray) .. targetName .. iWR.Colors.iWR .. "] was not found in Database. [SetTargetingFrame]", 3)
@@ -1390,12 +1416,12 @@ function iWR:SetTargetingFrame()
         end
 
         -- Set the input box to the colored player name (guard for panel not yet created)
-        if iWRNameInput then
+        if not typingName and iWRNameInput then
             iWRNameInput:SetText(class and iWR:ColorizePlayerNameByClass(targetName, class) or targetName)
         end
 
         -- Auto-fill menu fields if open (target found in database)
-        if iWRPanel and iWRPanel:IsVisible() then
+        if not typingName and iWRPanel and iWRPanel:IsVisible() then
             if iWRNoteInput and data[1] and data[1] ~= "" then
                 iWRNoteInput:SetText(data[1])
             elseif iWRNoteInput then
@@ -1404,6 +1430,7 @@ function iWR:SetTargetingFrame()
             if iWR.SetSliderValue then
                 iWR:SetSliderValue(data[2] or 0)
             end
+            if iWR.SetPersonalCheckbox then iWR:SetPersonalCheckbox(data[9]) end
         end
 
         -- Update the target frame based on settings
@@ -1486,9 +1513,7 @@ local function ShowChatIconTooltip(self, link)
     local displayName = StripColorCodes(data[4] or databaseKey)
     GameTooltip:SetText(string.format(L["ChatIconTooltipTitle"], typeName or "iWR"), 1, 0.59, 0.09)
     GameTooltip:AddLine(string.format(L["ChatIconTooltipPlayer"], displayName), 1, 1, 1)
-    if data[1] and data[1] ~= "" then
-        GameTooltip:AddLine(data[1], 1, 1, 1, true)
-    end
+    iWR:AddNotePreviewToTooltip(GameTooltip, data[1])
     if iWRSettings.TooltipShowAuthor and data[6] and data[6] ~= "" then
         local author = StripColorCodes(data[6])
         local savedDate = data[5] and data[5] ~= "" and (" (" .. data[5] .. ")") or ""
@@ -1572,7 +1597,7 @@ function iWR:HandleHyperlink(link, text, button, chatFrame)
     end
 end
 
-function iWR:ShowDetailWindow(playerName)
+function iWR:ShowDetailWindow(playerName, historyIndex)
     -- Store row elements for easy updates
     self.detailRows = self.detailRows or {}
 
@@ -1585,8 +1610,9 @@ function iWR:ShowDetailWindow(playerName)
 
     -- Create the detail frame if it doesn't exist
     if not self.detailFrame then
-        self.detailFrame = iWR:CreateiWRStyleFrame(UIParent, 300, 250, {"TOP", UIParent, "TOP", 0, -100})
+        self.detailFrame = iWR:CreateiWRStyleFrame(UIParent, 420, 250, {"TOP", UIParent, "TOP", 0, -100})
         self:StyleSurface(self.detailFrame, "panel")
+        self.detailFrame:SetFrameStrata("DIALOG")
         self.detailFrame:EnableMouse(true)
         self.detailFrame:SetMovable(true)
         self.detailFrame:SetClampedToScreen(true)
@@ -1625,10 +1651,13 @@ function iWR:ShowDetailWindow(playerName)
         titleText:SetText(iWR.Colors.iWR .. L["DetailPlayerDetails"])
         titleText:SetTextColor(0.9, 0.9, 1, 1)
 
-        -- Add a content frame for labels
-        self.detailContent = CreateFrame("Frame", nil, self.detailFrame)
-        self.detailContent:SetSize(280, 180)
-        self.detailContent:SetPoint("TOPLEFT", self.detailFrame, "TOPLEFT", 0, -40)
+        self.detailScroll = CreateFrame("ScrollFrame", nil, self.detailFrame, "UIPanelScrollFrameTemplate")
+        self.detailScroll:SetPoint("TOPLEFT", self.detailFrame, "TOPLEFT", 8, -38)
+        self.detailScroll:SetPoint("BOTTOMRIGHT", self.detailFrame, "BOTTOMRIGHT", -22, 38)
+        self.StyleSettingsScroll(self.detailScroll)
+        self.detailContent = CreateFrame("Frame", nil, self.detailScroll)
+        self.detailContent:SetSize(390, 1)
+        self.detailScroll:SetScrollChild(self.detailContent)
     end
 
     -- Clear and reset rows
@@ -1638,7 +1667,7 @@ function iWR:ShowDetailWindow(playerName)
     self.detailRows = {}
 
     -- Populate new content
-    local yOffset = -5
+    local yOffset, scrollTo = -5, 0
     local detailsContent = {}
     local detailSign = data[2] > 0 and "+" or ""
     local detailTypeValue = detailSign .. data[2] .. " — " .. iWR:GetTypeName(data[2])
@@ -1665,17 +1694,13 @@ function iWR:ShowDetailWindow(playerName)
     for _, item in ipairs(detailsContent) do
         local row = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         row:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 10, yOffset)
-        row:SetWidth(270)
+        row:SetWidth(370)
         row:SetWordWrap(true)
+        row:SetNonSpaceWrap(true)
         row:SetText(item.label .. " " .. (item.value or "N/A"))
         row:Show()
         table.insert(self.detailRows, row)
-        if item.isNote then
-            local noteHeight = row:GetStringHeight()
-            yOffset = yOffset - noteHeight - 10
-        else
-            yOffset = yOffset - 20
-        end
+        yOffset = yOffset - math.max(20, row:GetStringHeight() + (item.isNote and 10 or 6))
     end
 
     -- Note History section
@@ -1684,7 +1709,7 @@ function iWR:ShowDetailWindow(playerName)
         -- Separator line
         local separator = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         separator:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 10, yOffset)
-        separator:SetWidth(270)
+        separator:SetWidth(370)
         separator:SetText(iWR.Colors.iWR .. "--- " .. L["NotesHistory"] .. " " .. iWR.Colors.Gray .. string.format(L["NotesCount"], #data[10] + 1) .. iWR.Colors.iWR .. " ---")
         separator:Show()
         table.insert(self.detailRows, separator)
@@ -1692,6 +1717,7 @@ function iWR:ShowDetailWindow(playerName)
 
         -- Iterate history from newest to oldest
         for i = #data[10], 1, -1 do
+            if historyIndex == i then scrollTo = -yOffset end
             local h = data[10][i]
             local hNote = h[1] or ""
             local hLevel = h[2] or 0
@@ -1703,7 +1729,7 @@ function iWR:ShowDetailWindow(playerName)
             -- Date + relation level header
             local headerRow = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
             headerRow:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 15, yOffset)
-            headerRow:SetWidth(260)
+            headerRow:SetWidth(365)
             headerRow:SetText(iWR.Colors.Gray .. hDate .. "  " .. iWR.Colors[hLevel] .. hSign .. hLevel .. " — " .. hTypeName .. "  " .. iWR.Colors.Gray .. hAuthor)
             headerRow:Show()
             table.insert(self.detailRows, headerRow)
@@ -1713,8 +1739,9 @@ function iWR:ShowDetailWindow(playerName)
             if hNote ~= "" then
                 local noteRow = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 noteRow:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 20, yOffset)
-                noteRow:SetWidth(250)
+                noteRow:SetWidth(360)
                 noteRow:SetWordWrap(true)
+                noteRow:SetNonSpaceWrap(true)
                 noteRow:SetText(iWR.Colors[hLevel] .. hNote)
                 noteRow:Show()
                 table.insert(self.detailRows, noteRow)
@@ -1728,23 +1755,22 @@ function iWR:ShowDetailWindow(playerName)
 
     -- Edit & Remove buttons
     if not self.detailEditBtn then
-        self.detailEditBtn = CreateFrame("Button", nil, self.detailContent, "UIPanelButtonTemplate")
+        self.detailEditBtn = CreateFrame("Button", nil, self.detailFrame, "UIPanelButtonTemplate")
         self:StyleButton(self.detailEditBtn)
         self.detailEditBtn:SetSize(80, 22)
         self.detailEditBtn:SetText("Edit")
         self.detailEditBtn:SetNormalFontObject(GameFontNormal)
+        self.detailEditBtn:SetPoint("BOTTOM", self.detailFrame, "BOTTOM", -50, 8)
     end
     if not self.detailRemoveBtn then
-        self.detailRemoveBtn = CreateFrame("Button", nil, self.detailContent, "UIPanelButtonTemplate")
+        self.detailRemoveBtn = CreateFrame("Button", nil, self.detailFrame, "UIPanelButtonTemplate")
         self:StyleButton(self.detailRemoveBtn, true)
         self.detailRemoveBtn:SetSize(80, 22)
         self.detailRemoveBtn:SetText("Remove")
         self.detailRemoveBtn:SetNormalFontObject(GameFontNormal)
+        self.detailRemoveBtn:SetPoint("BOTTOM", self.detailFrame, "BOTTOM", 50, 8)
     end
 
-    yOffset = yOffset - 10
-    self.detailEditBtn:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 50, yOffset)
-    self.detailRemoveBtn:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 170, yOffset)
     self.detailEditBtn:Show()
     self.detailRemoveBtn:Show()
 
@@ -1778,9 +1804,13 @@ function iWR:ShowDetailWindow(playerName)
         StaticPopup_Show("IWR_DETAIL_REMOVE")
     end)
 
-    local frameHeight = math.abs(yOffset) + 80
-    self.detailFrame:SetHeight(frameHeight)
+    local contentHeight = -yOffset + 6
+    local viewportHeight = math.min(contentHeight, math.max(120, UIParent:GetHeight() * 0.72 - 76))
+    self.detailContent:SetHeight(contentHeight)
+    self.detailFrame:SetHeight(viewportHeight + 76)
     self.detailFrame:Show()
+    self.detailScroll:UpdateScrollChildRect()
+    self.detailScroll:SetVerticalScroll(math.min(scrollTo, contentHeight - viewportHeight))
 end
 
 function iWR:UpdateDetailWindow(updatedData)
@@ -2170,7 +2200,7 @@ end
 -- ╭────────────────────────────╮
 -- │      Open Menu Window      │
 -- ╰────────────────────────────╯
-function iWR:MenuOpen(menuName, classToken, raceToken)
+function iWR:MenuOpen(menuName, classToken, raceToken, initialNote)
     if not iWR.State.InCombat then
         local issv = _G.issecretvalue
         if issv and issv(menuName) then menuName = nil end
@@ -2182,6 +2212,7 @@ function iWR:MenuOpen(menuName, classToken, raceToken)
         end
         iWRPanel:Show()
         local lookupName, lookupRealm
+        local noteText = self:VerifyInputNote(initialNote) and initialNote or L["DefaultNoteInput"]
 
         -- Preserve identity details supplied by places such as the group log.
         -- The compact editor only contains text fields, so this lets CreateNote
@@ -2214,14 +2245,11 @@ function iWR:MenuOpen(menuName, classToken, raceToken)
             else
                 iWRNameInput:SetText(menuName)
             end
-            iWRNoteInput:SetText(L["DefaultNoteInput"])
-
             -- Determine database key for slider lookup (strip color codes for clean lookup)
             local cleanName = StripColorCodes(menuName)
             lookupName, lookupRealm = iWR:ResolvePlayerIdentity(cleanName)
         else
             iWRNameInput:SetText(L["DefaultNameInput"])
-            iWRNoteInput:SetText(L["DefaultNoteInput"])
             if UnitExists("target") and UnitIsPlayer("target") then
                 local playerName, playerSecondName = UnitName("target")
                 local nameIsSecret = issv and playerName and issv(playerName)
@@ -2254,13 +2282,11 @@ function iWR:MenuOpen(menuName, classToken, raceToken)
             local data = iWRDatabase[dbKey]
             if data and data[2] and data[2] ~= 0 then
                 sliderValue = data[2]
-                -- Also pre-fill existing note text
-                if data[1] and data[1] ~= "" then
-                    iWRNoteInput:SetText(data[1])
-                end
+                if self:VerifyInputNote(data[1]) then noteText = data[1] end
                 isPersonal = data[9] or false
             end
         end
+        iWRNoteInput:SetText(noteText)
         if iWR.SetSliderValue then
             iWR:SetSliderValue(sliderValue)
         end
@@ -2339,25 +2365,100 @@ end
 -- ╭────────────────────────╮
 -- │      Add New Note      │
 -- ╰────────────────────────╯
+function iWR:GetLastWrittenNote(entry)
+    local function fields(note, personalIndex)
+        local rating, personal = note[2], note[personalIndex]
+        if self:IsSharingSecret(rating) or type(rating) ~= "number" then rating = nil end
+        return note[1], rating, self:IsSharingSecret(personal) or personal == true
+    end
+    if self:VerifyInputNote(entry[1]) then return fields(entry, 9) end
+    local history = entry[10] or {}
+    for index = #history, 1, -1 do
+        local saved = history[index]
+        if self:VerifyInputNote(saved[1]) then return fields(saved, 6) end
+    end
+end
+
 function iWR:AddNewNote(Name, Note, Type, personal)
     iWRNameInput:ClearFocus()
     iWRNoteInput:ClearFocus()
-    if self:IsSharingSecret(Name) or self:IsSharingSecret(Note) then
+    if self:IsSharingSecret(Name) or self:IsSharingSecret(Note) or self:IsSharingSecret(Type)
+        or self:IsSharingSecret(personal) then
         print(L["RestrictedNoteInput"])
         self:DebugMsg("Note not saved: the entered name or note text is restricted.", 2)
         return false
     end
-    if iWR:VerifyInputName(Name) then
-        if iWR:VerifyInputNote(Note) then
-            iWR:CreateNote(Name, tostring(Note), Type, personal)
-        else
-            iWR:CreateNote(Name, "", Type, personal)
-        end
-        iWR:PopulateDatabase()
-    else
+    if not self:VerifyInputName(Name) then
         print(L["NameInputError"])
-        iWR:DebugMsg("NameInput error: [|r" .. (Name or "nil") .. iWR.Colors.iWR .. "].")
+        self:DebugMsg("NameInput error: [|r" .. (Name or "nil") .. self.Colors.iWR .. "].")
+        return false
     end
+
+    local function save(text, personalFlag)
+        if self:CreateNote(Name, text, Type, personalFlag) == false then return false end
+        self:PopulateDatabase()
+        return true
+    end
+
+    local text = self:VerifyInputNote(Note) and Note or ""
+    local databaseKey = self:ResolveNoteIdentity(Name)
+    if not databaseKey then return false end
+    local entry = self:GetDatabaseEntry(databaseKey)
+    local lastText, lastRating, lastPersonal = self:GetLastWrittenNote(entry)
+    -- If the editor prefilled the previous note, ask before attaching it to the opposite rating.
+    local changedSide = text == lastText and self:VerifyInputNote(entry[1]) and lastRating
+        and type(Type) == "number" and (Type < 0) ~= (lastRating < 0)
+    if not lastText or (text ~= "" and not changedSide) then
+        save(text, personal)
+        return
+    end
+
+    local database, before = iWRDatabase, self:CaptureCombatNoteDraft()
+    local function confirm(keep)
+        if self.State.InCombat or self:SharingCall(InCombatLockdown) then return end
+
+        local draft = self:CaptureCombatNoteDraft()
+        if not (before and draft) then return end
+        local current = self:GetDatabaseEntry(databaseKey)
+        local currentText, currentRating, currentPersonal = self:GetLastWrittenNote(current)
+        if iWRDatabase ~= database or draft.name ~= Name or draft.note ~= before.note
+            or draft.rating ~= before.rating or draft.personal ~= before.personal
+            or self:ResolveNoteIdentity(Name) ~= databaseKey or current ~= entry
+            or currentText ~= lastText or currentRating ~= lastRating or currentPersonal ~= lastPersonal then
+            print(L["KeepNoteRetry"])
+            return
+        end
+
+        -- Carrying forward a personal note must keep its text private.
+        local personalFlag = personal
+        if keep and lastPersonal then personalFlag = true end
+        if save(keep and lastText or "", personalFlag)
+            and self:ResolveNoteIdentity(iWRNameInput:GetText()) == databaseKey then
+            iWRNoteInput:SetText(keep and lastText or L["DefaultNoteInput"])
+            if keep and lastPersonal then self:SetPersonalCheckbox(true) end
+        end
+    end
+
+    local oldType = self:GetTypeName(lastRating)
+    local newType = self:GetTypeName(Type)
+    local preview = self:GetNotePreview(lastText, self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH * 2):gsub("|", "||")
+    local details = L["KeepNoteRatingChange"]:format(oldType, newType) .. "\n" .. preview
+    if lastPersonal then details = details .. "\n\n" .. L["KeepNotePersonal"] end
+
+    StaticPopupDialogs["IWR_KEEP_LAST_NOTE"] = {
+        text = L["KeepNotePrompt"],
+        button1 = L["KeepPreviousNote"],
+        button2 = CANCEL,
+        button3 = L["SaveRatingOnly"],
+        selectCallbackByIndex = true,
+        OnAccept = function() confirm(true) end,
+        OnButton3 = function() confirm(false) end,
+        whileDead = true,
+        hideOnEscape = true,
+        timeout = 0,
+        preferredIndex = 3,
+    }
+    StaticPopup_Show("IWR_KEEP_LAST_NOTE", StripColorCodes(Name), details)
 end
 
 -- ╭──────────────────────╮
@@ -2677,6 +2778,10 @@ function iWR:CreateNote(Name, Note, Type, personal)
     if type(Name) ~= "string" or type(Note) ~= "string" or type(Type) ~= "number"
         or type(self.Colors[Type]) ~= "string" then
         self:DebugMsg("Note not saved: invalid editor input.", 2)
+        return false
+    end
+    if #Note > self.CONSTANTS.MAX_NOTE_BYTES then
+        print(string.format(L["NoteTooLong"], self.CONSTANTS.MAX_NOTE_BYTES))
         return false
     end
     -- Debug logging

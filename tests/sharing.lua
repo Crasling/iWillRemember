@@ -5,6 +5,7 @@ local function read(path)
     return value:gsub("\r\n", "\n")
 end
 local functions = read("iWillRemember_iWRFunctions.lua")
+local constants = assert(load("return " .. assert(read("iWillRemember_Main.lua"):match("iWR%.CONSTANTS%s*=%s*(%b{})"))))()
 local clockAddon, clockEnv, clockSecond = {}, {}, 1
 setmetatable(clockEnv, { __index = _G })
 clockEnv.iWR = clockAddon
@@ -45,7 +46,7 @@ local function client(name, options)
     addon.Queues, addon.State, addon.Colors = { RemoveRequests = {} }, {}, { Reset = "|r" }
     addon.Cache = { Data = "" }
     addon.SettingsDefault = {}
-    addon.CONSTANTS = { MAX_NOTES_PER_PLAYER = 10 }
+    addon.CONSTANTS = copy(constants)
     state.env, state.addon, state.name, state.guid = env, addon, name, "Player-1-" .. tostring(#clients + 1)
     state.hardcore, state.mode, state.record = options.hardcore == true, 0, 10
     state.pvp, state.rp = options.pvp == true, options.rp == true
@@ -79,7 +80,8 @@ local function client(name, options)
         local member = state.roster[index]
         return member.name, nil, nil, nil, nil, nil, nil, nil, member.online, nil, nil, nil, nil, nil, nil, nil, member.guid
     end
-    env.Enum = { SendAddonMessageResult = { Success = 0 }, ChatWhisperTargetStatus = { CanWhisper = 0, Offline = 2 },
+    env.Enum = { SendAddonMessageResult = { Success = 0, TargetOffline = 12 },
+        ChatWhisperTargetStatus = { CanWhisper = 0, Offline = 2, WrongFaction = 3 },
         GameRule = { HardcoreRuleset = 1, PvPRuleset = 2, RPRuleset = 3 } }
     env.C_EventUtils = { IsEventValid = function() return true end }
     env.C_ChatInfo = {
@@ -89,12 +91,12 @@ local function client(name, options)
             if state.preflightTimeout then return end
             local status = 2
             for _, member in ipairs(state.roster) do if member.guid == playerGuid and member.online then status = 0 end end
-            state:event("CAN_LOCAL_WHISPER_TARGET_RESPONSE", playerGuid, state.secretStatus and secret or status)
+            state:event("CAN_LOCAL_WHISPER_TARGET_RESPONSE", playerGuid, state.secretStatus and secret or state.preflightStatus or status)
         end,
         SendAddonMessage = function(prefix, message, distribution, target)
             assert(#message <= 255 and distribution == "WHISPER", "all sharing packets fit one private addon packet")
             state.sent[#state.sent + 1] = { prefix = prefix, message = message, target = target }
-            if state.sendError then return 7 end
+            if state.sendError then return state.sendError == true and 7 or state.sendError end
             wire[#wire + 1] = { from = state, target = target, message = message, prefix = prefix }
             return 0
         end,
@@ -112,7 +114,18 @@ local function client(name, options)
     env.StaticPopup_Hide = function() state.popup = nil end
     env.C_Timer = {
         After = function(delay, callback) state.timers[#state.timers + 1] = { at = clock + delay, callback = callback } end,
-        NewTicker = function(_, callback) state.hourly = callback; return {} end,
+        NewTicker = function(interval, callback)
+            local ticker = { interval = interval, callback = callback }
+            state.syncTicker = ticker
+            if options.runSyncTicker then
+                local function tick()
+                    callback()
+                    env.C_Timer.After(interval, tick)
+                end
+                env.C_Timer.After(interval, tick)
+            end
+            return ticker
+        end,
     }
     env.CreateFrame = function()
         local frame = { shown = false, events = {} }
@@ -173,7 +186,8 @@ local function advance(seconds)
             if not drop or not drop(packet) then
                 for _, target in ipairs(clients) do
                     if target.name == packet.target:gsub("-", " ") then
-                        target.addon[target.method](target.addon, packet.prefix, packet.message, "WHISPER", packet.from.name:gsub(" ", "-"))
+                        local sender = packet.from.wireName or packet.from.name:gsub(" ", "-")
+                        target.addon[target.method](target.addon, packet.prefix, packet.message, "WHISPER", sender)
                     end
                 end
             end
@@ -185,7 +199,7 @@ local a, b = client("Alice Paladin"), client("Bob Warrior")
 link(a, b); link(b, a)
 whitelist(a, b)
 a.env.iWRDatabase["Helpful Healer-Forever"] = note("Helpful Healer")
-a.addon:SendFullDBUpdateToWhitelist()
+a.addon:SyncWhitelistAutomatically()
 advance(4)
 assert(not next(b.env.iWRDatabase) and #b.sent == 0, "one-sided whitelisting cannot receive or trigger a reply")
 whitelist(b, a)
@@ -201,6 +215,31 @@ assert(a.env.iWRSettings.SyncList[1].lastSeen, "a real response records last see
 local sent = #a.sent + #b.sent
 advance(30)
 assert(#a.sent + #b.sent == sent, "idle clients send no periodic whispers")
+
+local regional, regionalPeer = client("Regional Sender"), client("Regional Receiver")
+regional.wireName, regionalPeer.wireName = "Regional Sender-Hidden123", "Regional Receiver-Other456"
+link(regional, regionalPeer); link(regionalPeer, regional)
+regional.roster[1].name, regionalPeer.roster[1].name = regionalPeer.wireName, regional.wireName
+assert(regional.addon:AddSharingContact(regionalPeer.wireName))
+whitelist(regionalPeer, regional)
+assert(regional.env.iWRSettings.SyncList[1].name == regionalPeer.name,
+    "pasting a realm-qualified Forever character stores their full regional name")
+regional.addon:RefreshSharingRoster()
+assert(regional.addon:GetSharingPeerStatus(regionalPeer.name) == "Online",
+    "a realm-qualified roster name matches the whitelist")
+regional.preflightStatus = 2
+regionalPeer.env.iWRDatabase["Regional Note-Forever"] = note("Regional Note")
+regional.addon:SyncWithWhitelist(); advance(8)
+assert(regional.env.iWRDatabase["Regional Note-Forever"]
+    and regional.addon:GetSharingPeerStatus(regionalPeer.name) == "iWR ready",
+    "a current roster sighting can recover from a contradictory Forever GUID result")
+for _, clientState in ipairs({ regional, regionalPeer }) do
+    local otherName = clientState == regional and regionalPeer.name or regional.name
+    assert(#clientState.sent > 0)
+    for _, packet in ipairs(clientState.sent) do
+        assert(packet.target == otherName, "every Forever whisper uses just the full character name")
+    end
+end
 
 -- Create notes through the editor's real save path, rather than only building
 -- network fixtures. Its optional identity fields must survive both send paths.
@@ -220,12 +259,24 @@ editorEnv.strsplit = function(_, value) return value end
 editorEnv.print = function() end
 function editorAddon:GetTypeName() return "Friendly" end
 function editorAddon:ColorizePlayerNameByClass(value) return value end
-function editorAddon:GetCurrentTimeByHours() return 1000000, "2026-11-06" end
+local editorTime = 1000000
+function editorAddon:GetCurrentTimeByHours() return editorTime, "2026-11-06" end
 editorAddon.PendingNoteIdentity = { name = "New Player", class = "WARLOCK", race = "Scourge" }
 editorAddon:CreateNote("New Player", "created through the note editor", 6, false)
 advance(8)
 local created = assert(reader.env.iWRDatabase["New Player-Forever"], "editor-created notes share automatically")
 assert(created[12] == "WARLOCK" and created[13] == "Scourge", "incremental sharing keeps the editor's class/race fields")
+local longNote = string.rep("備", 299) .. "\n" .. string.rep("x", constants.MAX_NOTE_BYTES - 898)
+assert(#longNote == constants.MAX_NOTE_BYTES)
+editorTime = editorTime + 1 / 3600
+editorAddon:CreateNote("New Player", longNote, 6, false)
+advance(12)
+assert(editor.env.iWRDatabase["New Player-Forever"][1] == longNote
+    and reader.env.iWRDatabase["New Player-Forever"][1] == longNote, "max-size multiline UTF-8 notes save and share intact")
+assert(editorAddon:CreateNote("New Player", longNote .. "x", 6, false) == false
+    and editor.env.iWRDatabase["New Player-Forever"][1] == longNote, "a save beyond the shared byte cap leaves the note intact")
+editorTime = editorTime + 1 / 3600
+editorAddon:CreateNote("New Player", "Follow-up to the long note", 6, false)
 editorAddon:CreateNote("Unknown Player", "unknown class and race", 6, false)
 editorAddon:CreateNote("Personal Player", "must stay private", 6, true)
 editor.env.iWRDatabase["Old Player-Forever"] = note("Old Player")
@@ -233,8 +284,10 @@ editor.env.iWRDatabase["Old Player-Forever"][3] = 990000
 editor.env.iWRDatabase["Invalid Player-Forever"] = note("Invalid Player")
 editor.env.iWRDatabase["Invalid Player-Forever"][12] = {}
 reader.env.iWRDatabase["New Player-Forever"] = nil
-editorAddon:SyncWithWhitelist(); advance(10)
-assert(reader.env.iWRDatabase["New Player-Forever"], "Sync now includes editor-created notes")
+editorAddon:SyncWithWhitelist(); advance(20)
+local synced = assert(reader.env.iWRDatabase["New Player-Forever"], "Sync now includes editor-created notes")
+assert(synced[1] == "Follow-up to the long note" and synced[10][#synced[10]][1] == longNote,
+    "Sync now keeps the whole long note in history")
 local unknown = assert(reader.env.iWRDatabase["Unknown Player-Forever"], "empty identity fields are valid")
 assert(unknown[12] == "" and unknown[13] == "" and not reader.env.iWRDatabase["Personal Player-Forever"],
     "unknown identity remains empty and personal notes stay local")
@@ -301,12 +354,14 @@ b.scopeSecret = false
 
 local d = client("Dana Rogue")
 assert(d.addon:AddSharingContact("Unknown Player"))
-d.addon:SendFullDBUpdateToWhitelist(); advance(1)
+d.addon:SyncWhitelistAutomatically(); advance(1)
 assert(#d.sent == 0 and #d.who == 0, "unknown names do not cause blind whispers or background Who searches")
 d.addon:RefreshSharingStatus()
 assert(#d.who == 1 and #d.sent == 0, "manual status refresh starts a lookup before sending")
 d.whoResults = { { fullName = "Different Player" } }; d:event("WHO_LIST_UPDATE"); advance(1)
 assert(#d.sent == 0 and d.addon:GetSharingPresence("Unknown Player") == "Unknown", "unrelated Who results are not proof of offline status")
+d:event("CHAT_MSG_SYSTEM", "No player named 'Unknown Player' is currently playing.")
+assert(d.addon:GetSharingPeerStatus("Unknown Player") == "Unknown", "a regular whisper error cannot interrupt a peer before iWR sends")
 
 local e, f = client("Erin Priest"), client("Finn Hunter")
 link(e, f, false); whitelist(e, f)
@@ -315,6 +370,9 @@ assert(#e.sent == 0 and e.addon:GetSharingPresence(f.name) == "Offline", "native
 e.roster[1].online = true
 advance(31); e.secretStatus = true; e.addon:SyncWithWhitelist(); advance(6)
 assert(#e.sent == 0, "secret native status does not permit a whisper")
+advance(31); e.secretStatus, e.preflightStatus = false, 3
+e.addon:SyncWithWhitelist(); advance(1)
+assert(#e.sent == 0, "an online roster does not override the native wrong-faction result")
 
 local legacy = client("Legacy Owner", { database = { ["Legacy Note-Forever"] = note("Legacy Note") }, whitelist = { { name = "Saved Contact", realm = "Forever", type = "wow" } } })
 assert(legacy.env.iWRDatabase["Legacy Note-Forever"] and #legacy.env.iWRSettings.SyncList == 1)
@@ -464,7 +522,13 @@ local blocked, available = client("Blocked Sender"), client("Available Receiver"
 link(blocked, available); link(available, blocked); whitelist(blocked, available); whitelist(available, blocked)
 blocked.sendError = true
 blocked.addon:SyncWithWhitelist(); advance(8)
-assert(#blocked.sent == 3 and not next(available.env.iWRDatabase), "numeric transport errors get only bounded retries")
+assert(#blocked.sent == 3 and not next(available.env.iWRDatabase)
+    and blocked.addon:GetSharingPeerStatus(available.name) == "Send failed", "numeric transport errors get bounded retries and a visible status")
+advance(6)
+blocked.sendError = 12
+blocked.addon:SyncWithWhitelist(); advance(5)
+assert(#blocked.sent == 4 and blocked.addon:GetSharingPeerStatus(available.name) == "Unreachable",
+    "a delivery failure to a currently online player does not relabel them Offline or retry the same send")
 local locked = client("Locked Sender")
 link(locked, available); whitelist(locked, available); whitelist(available, locked)
 locked.locked = secret
@@ -472,10 +536,12 @@ locked.addon:SyncWithWhitelist(); advance(4)
 assert(#locked.sent == 0, "an unreadable messaging lock fails closed")
 locked.locked = false; advance(5)
 assert(locked.addon:GetSharingPeerStatus(available.name) == "iWR ready", "a short messaging restriction can recover")
-locked:event("CHAT_MSG_SYSTEM", "No player named 'Available Receiver' is currently playing.")
+locked.env.ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%1$s' is currently playing."
+locked:event("CHAT_MSG_SYSTEM", "No player named 'Available Receiver-Hidden123' is currently playing.")
 before = #locked.sent
 locked.addon:SyncWithWhitelist(); advance(10)
-assert(#locked.sent == before and locked.addon:GetSharingPeerStatus(available.name) == "Offline", "the server's offline error pauses further whispers")
+assert(#locked.sent == before and locked.addon:GetSharingPeerStatus(available.name) == "Unreachable",
+    "the localized system delivery error matches the active send and pauses further whispers")
 
 local waiting = client("Waiting Owner", { scopeSecret = true,
     database = { ["Existing Note-Forever"] = note("Existing Note") } })
@@ -488,9 +554,17 @@ assert(waiting.env.iWRDatabase["Existing Note-Forever"] and waiting.env.iWRDatab
 local big, receiver = client("Large Sender"), client("Large Receiver")
 link(big, receiver); link(receiver, big); whitelist(big, receiver); whitelist(receiver, big)
 for index = 1, 1000 do big.env.iWRDatabase["Large Note" .. index .. "-Forever"] = note("Large Note" .. index) end
-big.addon:SyncWithWhitelist(); advance(240)
-assert(receiver.env.iWRDatabase["Large Note1000-Forever"], "a thousand-note transfer completes through renewed native presence checks")
-assert(big.preflights > 1, "long transfers renew native availability instead of trusting the login snapshot forever")
+big.addon:SyncWithWhitelist(); advance(5)
+big.roster, big.preflightStatus = {}, 2
+advance(40)
+assert(not receiver.env.iWRDatabase["Large Note1000-Forever"])
+big.syncTicker.callback()
+advance(195)
+assert(receiver.env.iWRDatabase["Large Note1000-Forever"], "an established transfer survives inconclusive hidden-realm checks")
+assert(big.preflights > 1 and #big.who == 0, "long transfers recheck delivery without background Who searches on Forever")
+local largeHandshakes = 0
+for _, packet in ipairs(big.sent) do if packet.message:find("\tHELLO\t", 1, true) then largeHandshakes = largeHandshakes + 1 end end
+assert(largeHandshakes == 1, "the scheduled tick does not start another sync during an active transfer")
 
 local modern, modernFriend = client("Modern Owner"), client("Modern Friend")
 whitelist(modern, modernFriend); whitelist(modernFriend, modern); link(modernFriend, modern)
@@ -513,7 +587,7 @@ whitelist(lookup, lookupSender)
 lookupSender.env.iWRDatabase["Lookup Note-Forever"] = note("Lookup Note")
 assert(lookupSender.addon:AddSharingContact(lookup.name))
 lookupSender.addon:SyncWithWhitelist()
-lookupSender.whoResults = { { fullName = lookup.name } }
+lookupSender.whoResults = { { fullName = lookup.name .. "-Hidden123" } }
 lookupSender:event("WHO_LIST_UPDATE"); advance(6)
 assert(lookup.env.iWRDatabase["Lookup Note-Forever"], "a positive name lookup can start sharing without a friend or known GUID")
 
@@ -710,6 +784,88 @@ advance(5)
 diagnostic.addon:SyncWithWhitelist(); advance(8)
 assert(diagnostic.env.iWRDatabase["Recovered Contact-Forever"],
     "manual sync recovers an online contact after five seconds instead of waiting out the five-minute offline pause")
+
+local reloadOwner, reloadPeer = client("Reload Owner"), client("Reload Peer")
+link(reloadOwner, reloadPeer); link(reloadPeer, reloadOwner)
+whitelist(reloadOwner, reloadPeer); whitelist(reloadPeer, reloadOwner)
+reloadOwner.addon:SyncWithWhitelist(); advance(5)
+local contact = reloadOwner.addon:GetWhitelistEntry(reloadPeer.name)
+assert(contact.guid and contact.lastSeen)
+reloadOwner.addon:ResetSharingSession()
+reloadOwner.roster, reloadOwner.preflightStatus = {}, 2
+local reloadSends = #reloadOwner.sent
+reloadOwner.addon:CheckSharingPresence(contact, false, function(online)
+    assert(online == nil, "a stored GUID alone is inconclusive on Forever")
+end)
+advance(1)
+assert(reloadOwner.addon:GetSharingPeerStatus(reloadPeer.name) == "Unknown" and #reloadOwner.who == 0
+    and #reloadOwner.sent == reloadSends, "a stored GUID alone cannot prove a Forever contact is offline after reload")
+reloadPeer.env.iWRDatabase["Reload Recovery-Forever"] = note("Reload Recovery")
+reloadOwner.addon:SyncWithWhitelist()
+assert(#reloadOwner.who == 1 and #reloadOwner.sent == reloadSends, "manual sync falls back to exact Who after the GUID check")
+reloadOwner.whoResults = { { fullName = reloadPeer.name .. "-Hidden123" } }
+reloadOwner:event("WHO_LIST_UPDATE"); advance(8)
+assert(reloadOwner.env.iWRDatabase["Reload Recovery-Forever"]
+    and reloadOwner.addon:GetSharingPeerStatus(reloadPeer.name) == "iWR ready"
+    and reloadOwner.addon:GetSharingPresence(reloadPeer.name) == "Online",
+    "an exact name lookup reconnects both clients and a valid reply confirms live presence")
+
+local retrySender, retryReceiver = client("Ready Sender"), client("Ready Receiver")
+link(retrySender, retryReceiver); whitelist(retrySender, retryReceiver); whitelist(retryReceiver, retrySender)
+local function countPackets(sender, kind)
+    local count = 0
+    for _, packet in ipairs(sender.sent) do
+        if packet.message:find("\t" .. kind .. "\t", 1, true) then count = count + 1 end
+    end
+    return count
+end
+
+local distant, distantPeer = client("Distant Sender"), client("Distant Receiver")
+whitelist(distant, distantPeer); whitelist(distantPeer, distant)
+distant.addon:GetWhitelistEntry(distantPeer.name).guid = distantPeer.guid
+distant.preflightStatus = 2
+distantPeer.wireName = "Distant Receiver-Askalon123"
+distantPeer.env.iWRDatabase["Distant Note-Forever"] = note("Distant Note")
+distant.addon:RefreshSharingStatus()
+assert(#distant.who == 1)
+distant:event("WHO_LIST_UPDATE"); advance(6)
+assert(#distant.sent == 0, "refreshing status never probes with an addon whisper after an inconclusive lookup")
+distant.preflightTimeout = true
+distant.addon:SyncWithWhitelist(); advance(6)
+assert(#distant.who == 2 and #distant.sent == 0, "a silent GUID lookup still reaches the exact-name lookup")
+distant.whoResults = { { fullName = "Distant Bystander" } }
+distant:event("WHO_LIST_UPDATE"); advance(8)
+assert(countPackets(distant, "HELLO") == 1 and distant.env.iWRDatabase["Distant Note-Forever"],
+    "explicit manual sync finds a whitelisted peer by full name when both availability checks are inconclusive")
+local distantChecks = distant.preflights
+distant.addon:SyncWithWhitelist(); advance(6)
+assert(countPackets(distant, "HELLO") == 2 and distant.preflights == distantChecks,
+    "manual sync can reuse a confirmed Forever session without another GUID check")
+
+local unverified, unverifiedPeer = client("Unverified Sender"), client("Unverified Receiver")
+whitelist(unverified, unverifiedPeer)
+unverified.env.iWRDatabase["Unverified Note-Forever"] = note("Unverified Note")
+unverified.env.WhoFrame = { IsShown = function() return true end }
+unverified.addon:SyncWithWhitelist(); advance(6)
+unverified.addon:SyncWithWhitelist(); advance(1)
+assert(countPackets(unverified, "HELLO") == 1 and countPackets(unverified, "DATA") == 0 and #unverified.who == 0
+    and not next(unverifiedPeer.env.iWRDatabase), "a name probe is paced, respects the open Who window, and sends no notes before a reciprocal reply")
+
+drop = function(packet) return packet.from == retryReceiver and packet.message:find("\tREADY\t", 1, true) end
+retrySender.addon:RefreshSharingStatus(); advance(1)
+local hello = assert(retrySender.sent[1])
+for _ = 1, 3 do retryReceiver.addon:OnSharePacket(hello.prefix, hello.message, "WHISPER", retrySender.name) end
+advance(1)
+assert(countPackets(retryReceiver, "READY") == 1, "duplicate HELLO packets do not cause a burst of READY replies")
+assert(retryReceiver.addon:GetSharingPresence(retrySender.name) == "Online",
+    "an accepted iWR handshake confirms presence without a roster sighting")
+drop = nil
+advance(10)
+retryReceiver.addon:OnSharePacket(hello.prefix, hello.message, "WHISPER", retrySender.name)
+advance(1)
+assert(countPackets(retryReceiver, "READY") == 2 and retrySender.addon:GetSharingPeerStatus(retryReceiver.name) == "iWR ready",
+    "a later retry can recover a lost READY reply")
+
 local delayedRefresh, delayedContact = client("Delayed Refresh"), client("Delayed Contact")
 link(delayedRefresh, delayedContact); link(delayedContact, delayedRefresh)
 whitelist(delayedRefresh, delayedContact); whitelist(delayedContact, delayedRefresh)
@@ -721,7 +877,72 @@ advance(5)
 delayedRefresh.addon:RefreshSharingStatus()
 assert(delayedRefresh.preflights == initialChecks + 1, "manual refresh checks again after five seconds rather than thirty")
 delayedRefresh.locked = false; advance(8)
-assert(delayedRefresh.env.iWRDatabase["Delayed Refresh Note-Forever"],
-    "refreshing after five seconds preserves the pending two-way request and its reply token")
-print("PASS: five-second manual refresh, safe offline recovery, and pending sync preservation")
+assert(delayedRefresh.env.iWRDatabase["Delayed Refresh Note-Forever"] and countPackets(delayedRefresh, "HELLO") == 1,
+    "refreshing preserves the pending two-way request without sending duplicate handshakes")
+print("PASS: manual refresh, reload recovery, live reply status, and bounded handshake retries")
+
+local automatic, automaticPeer = client("Automatic Owner", { runSyncTicker = true }), client("Automatic Peer")
+link(automatic, automaticPeer); link(automaticPeer, automatic)
+whitelist(automatic, automaticPeer); whitelist(automaticPeer, automatic)
+automatic.env.iWRDatabase["Login Sent-Forever"] = note("Login Sent")
+automaticPeer.env.iWRDatabase["Login Received-Forever"] = note("Login Received")
+local loginHandler = assert(read("iWillRemember_EventHandler.lua"):match('(local loginFrame = CreateFrame%("Frame"%).-\nend%))'))
+assert(load(loginHandler, "automatic login sync", "t", automatic.env))()
+local ticker = assert(automatic.syncTicker)
+assert(ticker.interval == 300, "automatic sync is scheduled every five minutes")
+automatic.addon:InitializeSharing()
+assert(automatic.syncTicker == ticker, "sharing initialization keeps a single ticker")
+automatic:event("PLAYER_LOGIN")
+advance(12)
+assert(automaticPeer.env.iWRDatabase["Login Sent-Forever"] and automatic.env.iWRDatabase["Login Received-Forever"],
+    "the startup handler exchanges notes in both directions without either player clicking Sync Now")
+
+automaticPeer.env.iWRDatabase["Periodic Note-Forever"] = note("Periodic Note")
+local helloCount = countPackets(automatic, "HELLO")
+automatic:event("PLAYER_ENTERING_WORLD", false, false)
+advance(287)
+assert(countPackets(automatic, "HELLO") == helloCount and not automatic.env.iWRDatabase["Periodic Note-Forever"],
+    "zone changes do not trigger sync and the five-minute timer has not run early")
+advance(8)
+assert(countPackets(automatic, "HELLO") == helloCount + 1 and automatic.env.iWRDatabase["Periodic Note-Forever"],
+    "the five-minute tick requests the peer's new notes")
+
+automatic.addon:ResetSharingSession()
+automatic.roster, automatic.preflightStatus = {}, 2
+automaticPeer.env.iWRDatabase["After Reload-Forever"] = note("After Reload")
+local beforeUnknown, checksBeforeReload = #automatic.sent, automatic.preflights
+automatic:event("PLAYER_LOGIN")
+advance(12)
+assert(automatic.preflights == checksBeforeReload + 1 and #automatic.sent == beforeUnknown and #automatic.who == 0
+    and automatic.addon:GetSharingPresence(automaticPeer.name) == "Unknown",
+    "after reload an inconclusive GUID check stays silent even for a previously confirmed contact")
+
+-- A saved GUID can become usable again without a guild or group sighting.
+automatic.preflightStatus = 0
+advance(30)
+ticker.callback()
+advance(12)
+assert(automatic.env.iWRDatabase["After Reload-Forever"] and #automatic.who == 0,
+    "automatic sync resumes when the silent presence check confirms the player")
+
+automatic.env.iWRSettings.DataSharing = false
+local beforeDisabled = #automatic.sent
+advance(300)
+assert(#automatic.sent == beforeDisabled, "scheduled sync stops when whitelist sharing is disabled")
+print("PASS: automatic two-way sync on login, after reload, and every five minutes")
+
+local postponed, postponedPeer = client("Postponed Owner"), client("Postponed Peer")
+link(postponed, postponedPeer); link(postponedPeer, postponed)
+whitelist(postponed, postponedPeer); whitelist(postponedPeer, postponed)
+postponedPeer.env.iWRDatabase["Postponed Note-Forever"] = note("Postponed Note")
+postponed.addon:SyncWhitelistAutomatically()
+postponed.locked = true
+advance(31)
+assert(#postponed.sent == 0 and postponed.addon:GetSharingPeerStatus(postponedPeer.name) ~= "Waiting for iWR",
+    "an unsent handshake does not keep waiting after it expires under chat lockdown")
+postponed.locked = false
+postponed.addon:SyncWhitelistAutomatically()
+advance(10)
+assert(countPackets(postponed, "HELLO") == 1 and postponed.env.iWRDatabase["Postponed Note-Forever"],
+    "the next automatic check can restart a sync that expired before its handshake was sent")
 return { client = client, advance = advance }

@@ -322,9 +322,7 @@ local function AddRowTooltip(row)
         local sign = typeIndex > 0 and "+" or ""
         groupNoteTooltip:AddDoubleLine(match.name, relationColor .. relationName .. " (" .. sign .. typeIndex .. ")|r",
             1, 1, 1, 1, 1, 1)
-        if data[1] and data[1] ~= "" then
-            groupNoteTooltip:AddLine("  " .. data[1], 0.92, 0.76, 0.35, true)
-        end
+        iWR:AddNotePreviewToTooltip(groupNoteTooltip, data[1], nil, "  ")
         if iWRSettings.TooltipShowAuthor and data[6] and data[6] ~= "" then
             local savedDate = data[5] and data[5] ~= "" and (" (" .. data[5] .. ")") or ""
             groupNoteTooltip:AddLine("  " .. (L["DetailAuthor"] or "Author:") .. " "

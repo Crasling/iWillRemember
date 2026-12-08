@@ -45,13 +45,15 @@ local function GetStoredClassToken(data)
 end
 
 -- Main Panel
-iWRPanel = iWR:CreateiWRStyleFrame(UIParent, 370, 335, {"CENTER", UIParent, "CENTER"})
+local ADVANCED_MENU_HEIGHT = 335
+iWRPanel = iWR:CreateiWRStyleFrame(UIParent, 370, ADVANCED_MENU_HEIGHT, {"TOP", UIParent, "CENTER", 0, ADVANCED_MENU_HEIGHT / 2})
 iWRPanel:Hide()
 iWRPanel:EnableMouse(true)
 iWRPanel:SetMovable(true)
 iWRPanel:SetFrameStrata("MEDIUM")
 iWRPanel:SetClampedToScreen(true)
 iWR.StyleSettingsSurface(iWRPanel)
+iWRPanel:HookScript("OnHide", function() StaticPopup_Hide("IWR_KEEP_LAST_NOTE") end)
 
 -- Shadow
 local shadow = CreateFrame("Frame", nil, iWRPanel, "BackdropTemplate")
@@ -66,12 +68,22 @@ shadow:SetBackdropBorderColor(0, 0, 0, 0.8)
 -- Drag
 iWRPanel:SetScript("OnDragStart", function(self) self:StartMoving() end)
 iWRPanel:SetScript("OnMouseDown", function(self) self:StartMoving() end)
-iWRPanel:SetScript("OnMouseUp", function(self) self:StopMovingOrSizing(); self:SetUserPlaced(true) end)
+iWRPanel:SetScript("OnMouseUp", function(self)
+    self:StopMovingOrSizing()
+    -- Keep the top edge fixed when the note field grows after moving the panel.
+    local left, top = self:GetLeft(), self:GetTop()
+    if left and top then
+        self:ClearAllPoints()
+        self:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left - UIParent:GetLeft(), top - UIParent:GetTop())
+    end
+    self:SetUserPlaced(true)
+end)
 iWRPanel:RegisterForDrag("LeftButton", "RightButton")
 
 -- ╭──────────────────────────────────╮
 -- │             Title Bar            │
 -- ╰──────────────────────────────────╯
+local TITLE_BUTTON_SIZE, TITLE_BUTTON_GAP = 24, 6
 local titleBar = CreateFrame("Frame", nil, iWRPanel, "BackdropTemplate")
 titleBar:SetHeight(40)
 titleBar:SetPoint("TOPLEFT", iWRPanel, "TOPLEFT", 1, -1)
@@ -80,10 +92,14 @@ iWR.StyleSettingsSurface(titleBar, true)
 
 local titleText = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
 titleText:SetPoint("LEFT", titleBar, "LEFT", 15, 0)
+titleText:SetJustifyH("LEFT")
+titleText:SetWordWrap(false)
+titleText:SetMaxLines(1)
 titleText:SetText(iWR.Colors.iWR .. "iWillRemember|r  |cFFAAA08C" .. L["NoteHeader"] .. "|r")
 
-local closeButton = CreateFrame("Button", nil, iWRPanel, "UIPanelCloseButton")
-closeButton:SetPoint("TOPRIGHT", iWRPanel, "TOPRIGHT", -4, -4)
+local closeButton = CreateFrame("Button", nil, titleBar, "UIPanelCloseButton")
+closeButton:SetSize(TITLE_BUTTON_SIZE, TITLE_BUTTON_SIZE)
+closeButton:SetPoint("RIGHT", titleBar, "RIGHT", -8, 0)
 closeButton:SetScript("OnClick", function() iWR:MenuClose() end)
 
 -- ╭──────────────────────────────────╮
@@ -93,6 +109,88 @@ local menuContent = CreateFrame("Frame", nil, iWRPanel, "BackdropTemplate")
 menuContent:SetPoint("TOPLEFT", iWRPanel, "TOPLEFT", 10, -50)
 menuContent:SetPoint("BOTTOMRIGHT", iWRPanel, "BOTTOMRIGHT", -10, 10)
 iWR.StyleSettingsSurface(menuContent)
+
+local focusedEditorInput
+local clickAwayFrame = CreateFrame("Frame", nil, UIParent)
+clickAwayFrame:SetAllPoints(UIParent)
+clickAwayFrame:EnableMouse(true)
+clickAwayFrame:SetFrameStrata("BACKGROUND")
+clickAwayFrame:Hide()
+clickAwayFrame:SetScript("OnMouseDown", function()
+    if focusedEditorInput then focusedEditorInput:ClearFocus() end
+end)
+
+local function SetupEditorInput(editBox, surface, placeholder, onCursorMoved)
+    iWR.StyleSettingsSurface(surface)
+    editBox:SetFontObject(GameFontHighlight)
+    editBox:SetTextColor(1, 1, 1, 1)
+    editBox:SetAutoFocus(false)
+    editBox:EnableMouse(true)
+    editBox:SetBlinkSpeed(0.6)
+    editBox:SetAltArrowKeyMode(false)
+
+    local caret = editBox:CreateTexture(nil, "OVERLAY", nil, 7)
+    caret:SetColorTexture(1, 0.85, 0.48, 1)
+    caret:SetWidth(2)
+    caret:Hide()
+
+    local x, lineTop, lineHeight
+    local offsetX, offsetY = 0, 0
+    local ticker, caretMovedAt
+    local blinkInterval = 0.55
+    local function ShowCaret()
+        local left, _, top = editBox:GetTextInsets()
+        local _, fontHeight = editBox:GetFont()
+        caret:ClearAllPoints()
+        caret:SetPoint("TOPLEFT", editBox, "TOPLEFT",
+            math.max(left, (x or 0) + offsetX), -math.max(top, (lineTop or 0) + offsetY))
+        caret:SetHeight(lineHeight and lineHeight > 0 and lineHeight or fontHeight)
+        caret:Show()
+        caretMovedAt = GetTime()
+    end
+
+    editBox:SetScript("OnCursorChanged", function(self, cursorX, cursorY, _, height)
+        x, lineTop, lineHeight = cursorX, -cursorY, height
+        if self:GetCursorPosition() == 0 then
+            local left, _, top = self:GetTextInsets()
+            offsetX, offsetY = left - x, top - lineTop
+        end
+        if not self:HasFocus() then return end
+        ShowCaret()
+        if onCursorMoved then onCursorMoved(lineTop + offsetY, height) end
+    end)
+    editBox:SetScript("OnEditFocusGained", function(self)
+        focusedEditorInput = self
+        clickAwayFrame:Show()
+        if self:GetText() == placeholder then self:SetText("") end
+        surface:SetBackdropBorderColor(1, 0.73, 0.28, 1)
+        surface:SetBackdropColor(0.055, 0.042, 0.022, 1)
+        ShowCaret()
+        ticker = C_Timer.NewTicker(blinkInterval, function()
+            if GetTime() - caretMovedAt >= blinkInterval then
+                caret:SetShown(not caret:IsShown())
+            end
+        end)
+    end)
+    editBox:SetScript("OnEditFocusLost", function(self)
+        if ticker then
+            ticker:Cancel()
+            ticker = nil
+        end
+        caret:Hide()
+        iWR.StyleSettingsSurface(surface)
+        if focusedEditorInput == self then
+            focusedEditorInput = nil
+            clickAwayFrame:Hide()
+        end
+        if self:GetText() == "" then self:SetText(placeholder) end
+    end)
+    editBox:SetScript("OnHide", function(self)
+        if self:HasFocus() then self:ClearFocus() end
+    end)
+    editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    editBox:SetText(placeholder)
+end
 
 -- ╭───────────────────────────────────────────╮
 -- │          Player Name Input                │
@@ -105,16 +203,20 @@ local playerIdentityRow = CreateFrame("Frame", nil, menuContent)
 playerIdentityRow:SetSize(310, 26)
 playerIdentityRow:SetPoint("TOPLEFT", playerNameTitle, "BOTTOMLEFT", 0, -6)
 
+local playerNameField = CreateFrame("Frame", nil, menuContent, "BackdropTemplate")
 iWRNameInput = CreateFrame("EditBox", nil, menuContent, "InputBoxTemplate")
 iWRNameInput:SetSize(310, 26)
 iWRNameInput:SetPoint("TOPLEFT", playerIdentityRow, "TOPLEFT", 0, 0)
+iWRNameInput:SetFrameLevel(playerNameField:GetFrameLevel() + 1)
+playerNameField:SetAllPoints(iWRNameInput)
+for _, region in ipairs({ iWRNameInput:GetRegions() }) do
+    if region:IsObjectType("Texture") then region:SetAlpha(0) end
+end
 iWRNameInput:SetMaxLetters(40)
-iWRNameInput:SetAutoFocus(false)
-iWRNameInput:SetTextColor(1, 1, 1, 1)
-iWRNameInput:SetText(L["DefaultNameInput"])
-iWRNameInput:SetFontObject(GameFontHighlight)
+iWRNameInput:SetTextInsets(9, 9, 4, 4)
 iWRNameInput:SetJustifyH("LEFT")
-iWR:StyleEditBox(iWRNameInput)
+iWRNameInput:SetJustifyV("MIDDLE")
+SetupEditorInput(iWRNameInput, playerNameField, L["DefaultNameInput"])
 
 local playerRaceIcon = playerIdentityRow:CreateTexture(nil, "ARTWORK")
 playerRaceIcon:SetSize(24, 24)
@@ -168,17 +270,14 @@ local function ResolvePlayerInputIdentity(name)
         end
     end
 
-    if UnitExists("target") and UnitIsPlayer("target") then
-        local targetName, targetRealm = UnitName("target")
-        local secret = issecretvalue and targetName and issecretvalue(targetName)
-        local resolvedTargetName
-        if targetName and not secret then
-            resolvedTargetName = select(2, iWR:GetPlayerDatabaseKey(targetName, targetRealm))
-        end
-        if not secret and resolvedTargetName and iWR:IsSamePlayerName(resolvedTargetName, name) then
-            classToken = classToken or select(2, UnitClass("target"))
-            raceToken = raceToken or select(2, UnitRace("target"))
-            factionToken = factionToken or UnitFactionGroup("target")
+    if iWR:SharingCall(UnitExists, "target") and iWR:SharingCall(UnitIsPlayer, "target") then
+        local targetName = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, "target")
+        if targetName and iWR:IsSamePlayerName(targetName, name) then
+            local _, targetClass = iWR:SharingCall(UnitClass, "target")
+            local _, targetRace = iWR:SharingCall(UnitRace, "target")
+            classToken = classToken or targetClass
+            raceToken = raceToken or targetRace
+            factionToken = factionToken or iWR:SharingCall(UnitFactionGroup, "target")
         end
     end
 
@@ -233,9 +332,10 @@ local function UpdatePlayerInputIdentity()
         offset = offset + 28
     end
 
-    iWRNameInput:ClearAllPoints()
-    iWRNameInput:SetPoint("TOPLEFT", playerIdentityRow, "TOPLEFT", offset, 0)
-    iWRNameInput:SetSize(310 - offset, 26)
+    if iWRNameInput:GetWidth() ~= 310 - offset then
+        iWRNameInput:SetPoint("TOPLEFT", playerIdentityRow, "TOPLEFT", offset, 0)
+        iWRNameInput:SetSize(310 - offset, 26)
+    end
 end
 
 iWRNameInput:SetScript("OnTextChanged", function(self, userInput)
@@ -244,6 +344,7 @@ iWRNameInput:SetScript("OnTextChanged", function(self, userInput)
         local cleanedText = StripColorCodes(text)
         if text ~= cleanedText then
             self:SetText(cleanedText)
+            return
         end
     end
     UpdatePlayerInputIdentity()
@@ -252,31 +353,42 @@ end)
 iWR:AttachAutocomplete(iWRNameInput, function()
     local suggestions = {}
     local seen = {}
+    local function AddSuggestion(name, realm, class, zone, date)
+        local key, displayName, resolvedRealm = iWR:GetPlayerDatabaseKey(name, realm)
+        if not key or seen[key] then return end
+        seen[key] = true
+        if not iWR:IsForeverClient() and resolvedRealm ~= iWR.CurrentRealm then displayName = key end
+        local classColor = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        local detail = zone and zone ~= "" and zone or nil
+        if date and date ~= "" then detail = detail and (detail .. " - " .. date) or date end
+        suggestions[#suggestions + 1] = {
+            value = displayName,
+            label = classColor and ("|c" .. classColor.colorStr .. displayName .. "|r") or displayName,
+            detail = detail,
+        }
+    end
+
+    -- Suggest current group members even when the Group Log is disabled or has yet to record the group.
+    local raid = iWR:SharingCall(IsInRaid)
+    if raid ~= nil then
+        local count = iWR:SharingCall(raid and GetNumGroupMembers or GetNumSubgroupMembers) or 0
+        for index = 1, math.min(raid and 40 or 4, count) do
+            local unit = (raid and "raid" or "party") .. index
+            if not raid or iWR:SharingCall(UnitIsUnit, unit, "player") == false then
+                local name, realm = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, unit)
+                if name then
+                    local _, class = iWR:SharingCall(UnitClass, unit)
+                    AddSuggestion(name, realm, class)
+                end
+            end
+        end
+    end
+
     local groupLog = iWRMemory and iWRMemory.GroupLog or {}
     for index = #groupLog, 1, -1 do
         local entry = groupLog[index]
-        local name = entry and StripColorCodes(entry.name or "") or ""
-        if name ~= "" then
-            local databaseKey = iWR:GetPlayerDatabaseKey(name, entry.realm)
-            local dedupeKey = databaseKey or name:lower()
-            if not seen[dedupeKey] then
-                seen[dedupeKey] = true
-                local classToken = entry.class
-                local classColor = classToken and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classToken]
-                local label = classColor and ("|c" .. classColor.colorStr .. name .. "|r") or name
-                local detailParts = {}
-                if entry.zone and entry.zone ~= "" then detailParts[#detailParts + 1] = entry.zone end
-                if entry.date and entry.date ~= "" then detailParts[#detailParts + 1] = entry.date end
-                suggestions[#suggestions + 1] = {
-                    value = name,
-                    label = label,
-                    detail = table.concat(detailParts, " - "),
-                    search = name,
-                    class = entry.class,
-                    race = entry.race,
-                    faction = entry.faction,
-                }
-            end
+        if entry then
+            AddSuggestion(StripColorCodes(entry.name or ""), entry.realm, entry.class, entry.zone, entry.date)
         end
     end
     return suggestions
@@ -289,21 +401,69 @@ local noteTitle = menuContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSm
 noteTitle:SetPoint("TOPLEFT", playerIdentityRow, "BOTTOMLEFT", 0, -10)
 noteTitle:SetText("|cFFEBC77A" .. L["NoteHeader"] .. "|r")
 
-iWRNoteInput = CreateFrame("EditBox", nil, menuContent, "InputBoxTemplate")
-iWRNoteInput:SetSize(310, 26)
-iWRNoteInput:SetPoint("TOPLEFT", noteTitle, "BOTTOMLEFT", 0, -6)
-iWRNoteInput:SetMultiLine(false)
-iWRNoteInput:SetMaxLetters(99)
-iWRNoteInput:SetAutoFocus(false)
-iWRNoteInput:SetTextColor(1, 1, 1, 1)
-iWRNoteInput:SetText(L["DefaultNoteInput"])
-iWRNoteInput:SetFontObject(GameFontHighlight)
-iWR:StyleEditBox(iWRNoteInput)
+local NOTE_FIELD_MIN_HEIGHT = 26
+local NOTE_FIELD_MAX_HEIGHT = 90
+local noteMenuHeight = ADVANCED_MENU_HEIGHT
+local noteField = CreateFrame("Frame", nil, menuContent, "BackdropTemplate")
+noteField:SetSize(310, NOTE_FIELD_MIN_HEIGHT)
+noteField:SetPoint("TOPLEFT", noteTitle, "BOTTOMLEFT", 0, -6)
+local function ResizeNotePanel()
+    iWRPanel:SetHeight(noteMenuHeight + noteField:GetHeight() - NOTE_FIELD_MIN_HEIGHT)
+end
+
+local noteScroll = CreateFrame("ScrollFrame", nil, noteField, "UIPanelScrollFrameTemplate")
+noteScroll:SetPoint("TOPLEFT", noteField, "TOPLEFT", 2, -2)
+noteScroll:SetPoint("BOTTOMRIGHT", noteField, "BOTTOMRIGHT", -20, 2)
+iWR.StyleSettingsScroll(noteScroll)
+if noteScroll.ScrollBar then
+    noteScroll.ScrollBar:Hide()
+    noteScroll:HookScript("OnScrollRangeChanged", function(self, _, verticalRange)
+        self.ScrollBar:SetShown(verticalRange > 0)
+    end)
+end
+
+iWRNoteInput = CreateFrame("EditBox", nil, noteScroll)
+iWRNoteInput:SetSize(288, NOTE_FIELD_MIN_HEIGHT - 4)
+iWRNoteInput:SetMultiLine(true)
+iWRNoteInput:SetMaxBytes(iWR.CONSTANTS.MAX_NOTE_BYTES)
+iWRNoteInput:SetTextInsets(7, 7, 4, 4)
+iWRNoteInput:SetJustifyV("TOP")
+noteScroll:SetScrollChild(iWRNoteInput)
+
+local cursorTop, cursorHeight
+local function ScrollNoteCursorIntoView()
+    local top = noteScroll:GetVerticalScroll()
+    local viewportHeight = noteScroll:GetHeight()
+    local scroll = math.max(cursorTop + cursorHeight - viewportHeight, math.min(top, cursorTop))
+    noteScroll:SetVerticalScroll(math.max(0, math.min(noteScroll:GetVerticalScrollRange(), scroll)))
+end
+
+iWRNoteInput:SetScript("OnTextChanged", function(self, userInput)
+    local _, size = self:GetFont()
+    local lines = math.max(1, self:GetNumLines())
+    local _, _, top, bottom = self:GetTextInsets()
+    local textHeight = math.ceil(lines * size + (lines - 1) * self:GetSpacing() + top + bottom)
+    local fieldHeight = math.max(NOTE_FIELD_MIN_HEIGHT, math.min(NOTE_FIELD_MAX_HEIGHT, textHeight + 4))
+    noteField:SetHeight(fieldHeight)
+    ResizeNotePanel()
+    self:SetHeight(math.max(fieldHeight - 4, textHeight))
+    noteScroll:UpdateScrollChildRect()
+    if userInput and self:HasFocus() and cursorTop then
+        ScrollNoteCursorIntoView()
+        return
+    end
+    local scroll = userInput and math.min(noteScroll:GetVerticalScroll(), noteScroll:GetVerticalScrollRange()) or 0
+    noteScroll:SetVerticalScroll(scroll)
+end)
+SetupEditorInput(iWRNoteInput, noteField, L["DefaultNoteInput"], function(top, height)
+    cursorTop, cursorHeight = top, height
+    ScrollNoteCursorIntoView()
+end)
 
 -- Relation controls share one contained card in both slider and compact modes.
 local relationCard = CreateFrame("Frame", nil, menuContent, "BackdropTemplate")
-relationCard:SetPoint("TOPLEFT", iWRNoteInput, "BOTTOMLEFT", -10, -12)
-relationCard:SetPoint("TOPRIGHT", iWRNoteInput, "BOTTOMRIGHT", 10, -12)
+relationCard:SetPoint("TOPLEFT", noteField, "BOTTOMLEFT", -10, -12)
+relationCard:SetPoint("TOPRIGHT", noteField, "BOTTOMRIGHT", 10, -12)
 relationCard:SetHeight(112)
 iWR.StyleSettingsSurface(relationCard, true)
 
@@ -312,8 +472,8 @@ iWR.StyleSettingsSurface(relationCard, true)
 -- ╰────────────────────╯
 local helpIcon = CreateFrame("Button", nil, titleBar)
 iWR.StyleSettingsButton(helpIcon)
-helpIcon:SetSize(22, 22)
-helpIcon:SetPoint("RIGHT", closeButton, "LEFT", -2, 0)
+helpIcon:SetSize(TITLE_BUTTON_SIZE, TITLE_BUTTON_SIZE)
+helpIcon:SetPoint("RIGHT", closeButton, "LEFT", -TITLE_BUTTON_GAP, 0)
 local helpText = helpIcon:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 helpText:SetPoint("CENTER", helpIcon, "CENTER", 0, 0)
 helpText:SetText("?")
@@ -334,40 +494,6 @@ helpIcon:SetScript("OnClick", function()
         iWRNoteInput:SetText("https://discord.gg/8nnt25aw8B")
         print(L["DiscordCopiedToNote"])
     end
-end)
-
--- ╭─────────────────────────╮
--- │     Focus Handling      │
--- ╰─────────────────────────╯
-local clickAwayFrame = CreateFrame("Frame", nil, UIParent)
-clickAwayFrame:SetAllPoints(UIParent)
-clickAwayFrame:EnableMouse(true)
-clickAwayFrame:SetFrameStrata("BACKGROUND")
-clickAwayFrame:Hide()
-
-clickAwayFrame:SetScript("OnMouseDown", function()
-    iWRNameInput:ClearFocus()
-    iWRNoteInput:ClearFocus()
-    clickAwayFrame:Hide()
-end)
-
-function iWR:OnFocusGained()
-    clickAwayFrame:Show()
-end
-
-iWRNameInput:SetScript("OnEditFocusGained", function(self)
-    if self:GetText() == L["DefaultNameInput"] then self:SetText("") end
-    iWR:OnFocusGained()
-end)
-iWRNoteInput:SetScript("OnEditFocusGained", function(self)
-    if self:GetText() == L["DefaultNoteInput"] then self:SetText("") end
-    iWR:OnFocusGained()
-end)
-iWRNameInput:SetScript("OnEditFocusLost", function(self)
-    if self:GetText() == "" then self:SetText(L["DefaultNameInput"]) end
-end)
-iWRNoteInput:SetScript("OnEditFocusLost", function(self)
-    if self:GetText() == "" then self:SetText(L["DefaultNoteInput"]) end
 end)
 
 -- ╭──────────────────────────────────────────╮
@@ -834,11 +960,12 @@ UpdateSimpleHighlight = function(value)
     end
 end
 
--- Open Database button (top-left of content area)
+-- Open Database button
 local openDatabaseButton = CreateFrame("Button", nil, titleBar)
 iWR.StyleSettingsButton(openDatabaseButton)
-openDatabaseButton:SetSize(22, 22)
-openDatabaseButton:SetPoint("RIGHT", helpIcon, "LEFT", -3, 0)
+openDatabaseButton:SetSize(TITLE_BUTTON_SIZE, TITLE_BUTTON_SIZE)
+openDatabaseButton:SetPoint("RIGHT", helpIcon, "LEFT", -TITLE_BUTTON_GAP, 0)
+titleText:SetPoint("RIGHT", openDatabaseButton, "LEFT", -12, 0)
 openDatabaseButton:SetScript("OnClick", function()
     iWR:DatabaseToggle()
     iWR:PopulateDatabase()
@@ -865,7 +992,7 @@ dbHighlight:SetColorTexture(1, 1, 1, 0.15)
 local menuModeToggle = CreateFrame("Button", nil, menuContent, "UIPanelButtonTemplate")
 iWR.StyleSettingsButton(menuModeToggle)
 menuModeToggle:SetSize(132, 20)
-menuModeToggle:SetPoint("TOPRIGHT", menuContent, "TOPRIGHT", -20, -6)
+menuModeToggle:SetPoint("BOTTOMRIGHT", playerIdentityRow, "TOPRIGHT", 0, 6)
 menuModeToggle:SetNormalFontObject("GameFontNormalSmall")
 menuModeToggle:SetScript("OnClick", function()
     iWR:SetSimpleMenu(not iWRSettings.SimpleMenu)
@@ -903,7 +1030,7 @@ local function UpdateMenuMode()
 
         local relationHeight = math.max(112, simpleContainer:GetHeight() + 37)
         relationCard:SetHeight(relationHeight)
-        iWRPanel:SetHeight(185 + relationHeight)
+        noteMenuHeight = 185 + relationHeight
     else
         sliderSeparator:Show()
         sliderHeader:Show()
@@ -919,8 +1046,9 @@ local function UpdateMenuMode()
         relationCard:SetHeight(112)
 
         -- Restore the full compact form with footer actions.
-        iWRPanel:SetHeight(335)
+        noteMenuHeight = ADVANCED_MENU_HEIGHT
     end
+    ResizeNotePanel()
 end
 
 -- Expose for options panel to trigger rebuild when level counts change
@@ -1757,9 +1885,7 @@ function iWR:PopulateDatabase()
                     local ttSign = data[2] > 0 and "+" or ""
                     local ttColor = iWR.Colors[data[2]] or iWR.Colors.Default
                     GameTooltip:AddLine(L["DetailType"] .. " " .. ttColor .. ttSign .. data[2] .. " — " .. iWR:GetTypeName(data[2]), 1, 0.82, 0)
-                    if data[1] then
-                        GameTooltip:AddLine(L["DetailNote"] .. " " .. iWR.Colors[data[2]] .. data[1], 1, 0.82, 0)
-                    end
+                    iWR:AddNotePreviewToTooltip(GameTooltip, data[1], ttColor, L["DetailNote"] .. " ")
                     if data[6] then
                         GameTooltip:AddLine(L["DetailAuthor"] .. " " .. data[6], 1, 0.82, 0)
                     end
@@ -1771,11 +1897,26 @@ function iWR:PopulateDatabase()
                     end
                     if data[10] and #data[10] > 0 then
                         GameTooltip:AddLine("|cFF808080" .. L["LeftClickNotes"] .. "|r", 0.5, 0.5, 0.5)
+                        GameTooltip:AddLine(L["ShiftClickFullNote"], 0.5, 0.5, 0.5)
+                    else
+                        GameTooltip:AddLine(L["LeftClickFullNote"], 0.5, 0.5, 0.5)
                     end
                     if canWhisper then
                         GameTooltip:AddLine("|cFF808080" .. L["RightClickWhisper"] .. "|r", 0.5, 0.5, 0.5)
                     end
                     GameTooltip:Show()
+                end
+
+                local function OnEntryClick(_, button)
+                    if button == "RightButton" then
+                        WhisperPlayer()
+                    elseif historyCount > 0 and not IsShiftKeyDown() then
+                        iWR.ExpandedEntries[databasekey] = not iWR.ExpandedEntries[databasekey]
+                        iWR:PopulateDatabase()
+                    else
+                        GameTooltip:Hide()
+                        iWR:ShowDetailWindow(databasekey)
+                    end
                 end
 
                 -- Tooltip and Click for Name column
@@ -1785,16 +1926,7 @@ function iWR:PopulateDatabase()
                 col1Frame:SetScript("OnLeave", function()
                     GameTooltip:Hide()
                 end)
-                col1Frame:SetScript("OnMouseDown", function(self, button)
-                    if button == "RightButton" then
-                        WhisperPlayer()
-                    elseif historyCount > 0 then
-                        iWR.ExpandedEntries[databasekey] = not iWR.ExpandedEntries[databasekey]
-                        iWR:PopulateDatabase()
-                    else
-                        iWR:ShowDetailWindow(databasekey)
-                    end
-                end)
+                col1Frame:SetScript("OnMouseDown", OnEntryClick)
 
                 -- Reuse or create frame in Col1b (Level)
                 local col1bFrame = reusedFrames.col1b[rowIndex] or CreateFrame("Frame", nil, dbContainer.col1b)
@@ -1868,7 +2000,7 @@ function iWR:PopulateDatabase()
                 noteText:SetWordWrap(false)
                 local noteColor = iWR.Colors[data[2]] or iWR.Colors.Default
                 local maxNoteLen = math.max(24, math.floor((dbContainer.col2:GetWidth() - 20) / 6))
-                local truncatedNote = data[1] and #data[1] > maxNoteLen and data[1]:sub(1, maxNoteLen - 3) .. "..." or data[1] or ""
+                local truncatedNote = iWR:GetNotePreview(data[1], maxNoteLen):gsub("|", "||")
                 noteText:SetText(truncatedNote ~= "" and (noteColor .. truncatedNote)
                     or ("|cFF666666" .. (L["DatabaseNoteEmpty"] or "No written note") .. "|r"))
                 col2Frame.noteText = noteText
@@ -1892,17 +2024,7 @@ function iWR:PopulateDatabase()
                 col2Frame:SetScript("OnLeave", function()
                     GameTooltip:Hide()
                 end)
-                col2Frame:SetScript("OnMouseDown", function(self, button)
-                    if button == "RightButton" then
-                        WhisperPlayer()
-                    elseif historyCount > 0 then
-                        -- Toggle expand/collapse for entries with note history
-                        iWR.ExpandedEntries[databasekey] = not iWR.ExpandedEntries[databasekey]
-                        iWR:PopulateDatabase()
-                    else
-                        iWR:ShowDetailWindow(databasekey)
-                    end
-                end)
+                col2Frame:SetScript("OnMouseDown", OnEntryClick)
 
                 -- Reuse or create frame in Col3 (Buttons)
                 local col3Frame = reusedFrames.col3[rowIndex] or CreateFrame("Frame", nil, dbContainer.col3)
@@ -2044,16 +2166,7 @@ function iWR:PopulateDatabase()
                     HideRowHighlight()
                     GameTooltip:Hide()
                 end)
-                col1bFrame:SetScript("OnMouseDown", function(self, button)
-                    if button == "RightButton" then
-                        WhisperPlayer()
-                    elseif historyCount > 0 then
-                        iWR.ExpandedEntries[databasekey] = not iWR.ExpandedEntries[databasekey]
-                        iWR:PopulateDatabase()
-                    else
-                        iWR:ShowDetailWindow(databasekey)
-                    end
-                end)
+                col1bFrame:SetScript("OnMouseDown", OnEntryClick)
 
                 local col2OrigEnter = col2Frame:GetScript("OnEnter")
                 local col2OrigLeave = col2Frame:GetScript("OnLeave")
@@ -2123,7 +2236,7 @@ function iWR:PopulateDatabase()
                     local capturedDbKey = databasekey
 
                     -- Helper to create a history sub-row
-                    local function CreateHistoryRow(noteText, noteLevel, noteDate, noteAuthor, notePersonal, removeFunc)
+                    local function CreateHistoryRow(noteText, noteLevel, noteDate, noteAuthor, notePersonal, historyIndex, removeFunc)
                         local subRow = CreateFrame("Frame", nil, dbContainer.col1)
                         subRow:SetSize(fullWidth, 24)
                         subRow:SetPoint("TOPLEFT", dbContainer.col1, "TOPLEFT", 0, yOffset)
@@ -2164,11 +2277,12 @@ function iWR:PopulateDatabase()
                         levelFs:SetText(lvlColor .. lvlSign .. noteLevel)
 
                         -- Note
-                        local truncNote = noteText ~= "" and (#noteText > 35 and noteText:sub(1, 32) .. "..." or noteText) or ""
+                        local truncNote = iWR:GetNotePreview(noteText, 35):gsub("|", "||")
                         local noteFs = subRow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
                         noteFs:SetPoint("LEFT", subRow, "LEFT", dbContainer.col1:GetWidth() + dbContainer.col1b:GetWidth() + 10, 0)
                         noteFs:SetWidth(dbContainer.col2:GetWidth() - 15)
                         noteFs:SetJustifyH("LEFT")
+                        noteFs:SetWordWrap(false)
                         noteFs:SetText(lvlColor .. truncNote)
 
                         -- Date
@@ -2177,15 +2291,12 @@ function iWR:PopulateDatabase()
                         dateFs:SetJustifyH("RIGHT")
                         dateFs:SetText(iWR.Colors.Gray .. (noteDate or ""))
 
-                        -- Hover tooltip showing full note
                         subRow:EnableMouse(true)
                         subRow:SetScript("OnEnter", function(self)
                             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                             local typeName = iWR:GetTypeName(noteLevel) or ""
                             GameTooltip:AddLine(lvlColor .. lvlSign .. noteLevel .. " - " .. typeName, 1, 1, 1)
-                            if noteText ~= "" then
-                                GameTooltip:AddLine(lvlColor .. noteText, 1, 0.82, 0, true)
-                            end
+                            iWR:AddNotePreviewToTooltip(GameTooltip, noteText, lvlColor)
                             if noteAuthor and noteAuthor ~= "" then
                                 GameTooltip:AddLine(L["DetailAuthor"] .. " " .. noteAuthor, 0.5, 0.5, 0.5)
                             end
@@ -2196,10 +2307,17 @@ function iWR:PopulateDatabase()
                                 GameTooltip:AddLine(L["DetailStatus"] .. " |cFFC7A35A"
                                     .. (L["StatusPersonal"] or "Personal") .. "|r", 1, 0.82, 0)
                             end
+                            GameTooltip:AddLine(L["LeftClickFullNote"], 0.5, 0.5, 0.5)
                             GameTooltip:Show()
                         end)
                         subRow:SetScript("OnLeave", function()
                             GameTooltip:Hide()
+                        end)
+                        subRow:SetScript("OnMouseUp", function(_, button)
+                            if button == "LeftButton" then
+                                GameTooltip:Hide()
+                                iWR:ShowDetailWindow(capturedDbKey, historyIndex)
+                            end
                         end)
 
                         -- Remove "x" button (far right)
@@ -2245,7 +2363,7 @@ function iWR:PopulateDatabase()
                     yOffset = yOffset - 20
 
                     -- Latest note (current, from fields [1]-[6]) — with remove that promotes next
-                    CreateHistoryRow(data[1] or "", data[2] or 0, data[5] or "", data[6] or "", data[9] == true, function()
+                    CreateHistoryRow(data[1] or "", data[2] or 0, data[5] or "", data[6] or "", data[9] == true, nil, function()
                         local entry = iWRDatabase[capturedDbKey]
                         if entry then
                             -- Tombstone the deleted note's timestamp
@@ -2278,7 +2396,7 @@ function iWR:PopulateDatabase()
                         local h = data[10][hi]
                         local capturedHi = hi
                         local capturedTimestamp = h[3]
-                        CreateHistoryRow(h[1] or "", h[2] or 0, h[4] or "", h[5] or "", h[6] == true, function()
+                        CreateHistoryRow(h[1] or "", h[2] or 0, h[4] or "", h[5] or "", h[6] == true, capturedHi, function()
                             local entry = iWRDatabase[capturedDbKey]
                             if entry and entry[10] then
                                 -- Tombstone the deleted note's timestamp
@@ -2368,24 +2486,66 @@ end)
 -- Reusable row frames for group log
 local glRowCache = {}
 local glExpanded = setmetatable({}, { __mode = "k" })
+local GROUP_LOG_ROW_HEIGHT = 34
+local GROUP_LOG_VISIT_HEIGHT = 18
+
+local function SetGroupLogHeight(height)
+    glContainer:SetHeight(math.max(1, height))
+    local maxScroll = math.max(0, glContainer:GetHeight() - glScrollFrame:GetHeight())
+    if glScrollFrame:GetVerticalScroll() > maxScroll then
+        glScrollFrame:SetVerticalScroll(maxScroll)
+    end
+end
+
+local function LayoutGroupLogRow(row)
+    local entry = row.groupEntry
+    local expanded = glExpanded[entry] == true
+    local height = GROUP_LOG_ROW_HEIGHT
+    if expanded then
+        if not row.visitContent then
+            row.visitContent = CreateFrame("Frame", nil, row)
+            row.visitContent:SetAllPoints(row)
+        end
+        local visits = entry.visits
+        local visitCount = visits and #visits or 0
+        if row.renderedVisits ~= visits or row.renderedCount ~= visitCount then
+            local lines = iWR:GetGroupLogVisitLines(entry)
+            for index, text in ipairs(lines) do
+                local line = row.visitLines[index]
+                if not line then
+                    line = row.visitContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                    local top = -38 - (index - 1) * GROUP_LOG_VISIT_HEIGHT
+                    line:SetPoint("TOPLEFT", row, "TOPLEFT", 36, top)
+                    line:SetPoint("TOPRIGHT", row, "TOPRIGHT", -12, top)
+                    line:SetHeight(GROUP_LOG_VISIT_HEIGHT)
+                    line:SetJustifyH("LEFT")
+                    line:SetJustifyV("MIDDLE")
+                    line:SetWordWrap(false)
+                    line:SetMaxLines(1)
+                    row.visitLines[index] = line
+                end
+                line:SetText(text)
+                line:Show()
+            end
+            for index = #lines + 1, #row.visitLines do row.visitLines[index]:Hide() end
+            row.renderedVisits, row.renderedCount = visits, visitCount
+        end
+        height = height + visitCount * GROUP_LOG_VISIT_HEIGHT + 10
+    end
+    if row.visitContent then row.visitContent:SetShown(expanded) end
+    row.expandText:SetText(expanded and "-" or "+")
+    if row:GetHeight() ~= height then row:SetHeight(height) end
+    return height
+end
 
 function iWR:PopulateGroupLog()
     if not iWRMemory or not iWRMemory.GroupLog then return end
     self:PruneGroupLog()
 
-    -- Hide all cached rows first
-    for _, row in ipairs(glRowCache) do
-        row:Hide()
-    end
-
     local entries = iWRMemory.GroupLog
     local totalEntries = #entries
 
-    -- Hide empty text initially (may show later if all entries are filtered)
-    glEmptyText:Hide()
-
-    local yOffset = -5
-    local ROW_HEIGHT = 34
+    local contentHeight = 5
     local displayIndex = 0
 
     -- Display in reverse order (newest first), skip players already in database
@@ -2405,9 +2565,10 @@ function iWR:PopulateGroupLog()
         local row = glRowCache[displayIndex]
         if not row then
             row = CreateFrame("Frame", nil, glContainer)
-            row:SetHeight(ROW_HEIGHT)
-            row:SetPoint("TOPLEFT", glContainer, "TOPLEFT", 0, 0)
-            row:SetPoint("TOPRIGHT", glContainer, "TOPRIGHT", 0, 0)
+            -- The following rows move with this one when its height changes.
+            local previous = glRowCache[displayIndex - 1]
+            row:SetPoint("TOPLEFT", previous or glContainer, previous and "BOTTOMLEFT" or "TOPLEFT", 0, previous and 0 or -5)
+            row:SetPoint("TOPRIGHT", previous or glContainer, previous and "BOTTOMRIGHT" or "TOPRIGHT", 0, previous and 0 or -5)
             row:EnableMouse(true)
 
             local expand = CreateFrame("Button", nil, row)
@@ -2417,6 +2578,14 @@ function iWR:PopulateGroupLog()
             local expandText = expand:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             expandText:SetPoint("CENTER")
             row.expand, row.expandText = expand, expandText
+            expand:SetScript("OnClick", function()
+                local current = row.groupEntry
+                if not current then return end
+                glExpanded[current] = not glExpanded[current] or nil
+                local oldHeight = row:GetHeight()
+                local newHeight = LayoutGroupLogRow(row)
+                SetGroupLogHeight(glContainer:GetHeight() + newHeight - oldHeight)
+            end)
 
             row.visitLines = {}
 
@@ -2506,43 +2675,9 @@ function iWR:PopulateGroupLog()
             glRowCache[displayIndex] = row
         end
 
-        -- Position the row
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", glContainer, "TOPLEFT", 0, yOffset)
-        row:SetPoint("TOPRIGHT", glContainer, "TOPRIGHT", 0, yOffset)
-        row:Show()
+        row.groupEntry = entry
+        contentHeight = contentHeight + LayoutGroupLogRow(row)
         row.rowBackground:SetColorTexture(displayIndex % 2 == 0 and 0.075 or 0.040, displayIndex % 2 == 0 and 0.064 or 0.037, displayIndex % 2 == 0 and 0.047 or 0.031, 0.88)
-
-        local expanded = glExpanded[entry] == true
-        row.expandText:SetText(expanded and "-" or "+")
-        for _, line in ipairs(row.visitLines) do line:Hide() end
-        if expanded then
-            local lines = iWR:GetGroupLogVisitLines(entry)
-            -- Use a separate single-line label for each visit. A no-wrap font
-            -- string containing the entire history can show only its first line.
-            for index, text in ipairs(lines) do
-                local line = row.visitLines[index]
-                if not line then
-                    line = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                    local top = -38 - (index - 1) * 18
-                    line:SetPoint("TOPLEFT", row, "TOPLEFT", 36, top)
-                    line:SetPoint("TOPRIGHT", row, "TOPRIGHT", -12, top)
-                    line:SetHeight(18)
-                    line:SetJustifyH("LEFT")
-                    line:SetJustifyV("MIDDLE")
-                    line:SetWordWrap(false)
-                    line:SetMaxLines(1)
-                    row.visitLines[index] = line
-                end
-                line:SetText(text)
-                line:Show()
-            end
-            row:SetHeight(ROW_HEIGHT + #lines * 18 + 10)
-        else row:SetHeight(ROW_HEIGHT) end
-        row.expand:SetScript("OnClick", function()
-            glExpanded[entry] = not glExpanded[entry]
-            iWR:PopulateGroupLog()
-        end)
 
         local raceToken = entry.race and tostring(entry.race):upper() or nil
         row.raceIcon:SetTexture(IWR_RACE_ICONS[raceToken] or "Interface\\Icons\\Achievement_General")
@@ -2601,7 +2736,7 @@ function iWR:PopulateGroupLog()
             GameTooltip:Hide()
         end)
 
-        -- Add Note button: open iWR Menu with player name and class pre-filled
+        -- Add Note opens the editor with this player's latest dungeon or raid.
         local capturedName = entry.name
         local capturedRealm = entry.realm
         local capturedClass = entry.class
@@ -2613,7 +2748,8 @@ function iWR:PopulateGroupLog()
             else
                 menuName = capturedName .. "-" .. capturedRealm
             end
-            iWR:MenuOpen(menuName, capturedClass, capturedRace)
+            local _, instance = iWR:GetGroupLogSummary(capturedEntry)
+            iWR:MenuOpen(menuName, capturedClass, capturedRace, instance)
             iWR:DatabaseClose()
         end)
         row.editBtn:SetScript("OnEnter", function(self)
@@ -2639,23 +2775,17 @@ function iWR:PopulateGroupLog()
         end)
         row.dismissBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        yOffset = yOffset - row:GetHeight()
+        row:Show()
         end -- end of else (skip players already in DB)
     end
 
-    -- Show empty text if all entries were filtered out (or no entries exist)
-    if displayIndex == 0 then
-        glEmptyText:Show()
-        glContainer:SetHeight(1)
-        glScrollFrame:SetVerticalScroll(0)
-        return
+    for index = displayIndex + 1, #glRowCache do
+        local row = glRowCache[index]
+        row:Hide()
+        row.groupEntry, row.renderedVisits, row.renderedCount = nil, nil, nil
     end
-
-    glContainer:SetHeight(math.max(math.abs(yOffset), 1))
-    local maxScroll = math.max(0, glContainer:GetHeight() - glScrollFrame:GetHeight())
-    if glScrollFrame:GetVerticalScroll() > maxScroll then
-        glScrollFrame:SetVerticalScroll(maxScroll)
-    end
+    glEmptyText:SetShown(displayIndex == 0)
+    SetGroupLogHeight(displayIndex > 0 and contentHeight or 1)
 end
 
 -- ╭───────────────────────────────────────────────────────╮

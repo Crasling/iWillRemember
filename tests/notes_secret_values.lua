@@ -24,7 +24,7 @@ env.iWRSettings.DataSharing = false
 env.iWRNameInput, env.iWRNoteInput = { ClearFocus = function() end }, { ClearFocus = function() end }
 function addon:GetTypeName() return "Hated" end
 function addon:GetCurrentTimeByHours() return 1000000, "2026-11-09" end
-for _, method in ipairs({ "VerifyInputName", "VerifyInputNote", "CreateNote", "AddNewNote", "ClearNote",
+for _, method in ipairs({ "VerifyInputName", "VerifyInputNote", "CreateNote", "AddNewNote", "ClearNote", "GetLastWrittenNote", "GetNotePreview",
     "ColorizePlayerNameByClass", "GetDatabaseEntry", "DebugMsg" }) do
     local body = assert(source:match("(function iWR:" .. method .. "%b().-\nend)"), method)
     assert(load("local L = iWR.L\n" .. body, method, "t", env))()
@@ -128,3 +128,81 @@ assert(received[1] == "Shared after safe save" and received[12] == "DRUID",
 plain(received)
 plain(env.iWRDatabase)
 print("PASS: protected target names/surnames, manual and colored-name saves, safe class/race/faction metadata, author guards, note history, personal flags, deletion, and native realm handling")
+
+local editorName, editorText, editorRating, editorPersonal = "Rating Player", " \n\t", 6, false
+local ratingKey, privateText = "Rating Player-Forever", "Personal details from an earlier rating"
+local stamp = 1000000
+function addon:GetCurrentTimeByHours() return stamp, "2026-11-09" end
+function addon:GetTypeName(level) return level == 6 and "Respected" or "Hated" end
+function addon:CaptureCombatNoteDraft()
+    return { name = editorName, note = self:VerifyInputNote(editorText) and editorText or nil,
+        rating = editorRating, personal = editorPersonal }
+end
+function addon:SetPersonalCheckbox(value) editorPersonal = value end
+env.iWRNameInput.GetText = function() return editorName end
+env.iWRNoteInput.GetText = function() return editorText end
+env.iWRNoteInput.SetText = function(_, value) editorText = value end
+addon.L.KeepNoteRatingChange = "%s → %s"
+env.CANCEL = "Cancel"
+env.StaticPopup_Show = function(id, _, details)
+    state.popup = env.StaticPopupDialogs[id]
+    state.popupDetails = details
+end
+
+local function saveRating()
+    state.popup = nil
+    stamp = stamp + 1 / 3600
+    addon:AddNewNote(editorName, editorText, editorRating, editorPersonal)
+end
+saveRating()
+assert(not state.popup and env.iWRDatabase[ratingKey][1] == "", "a first rating with whitespace needs no prompt")
+addon:CreateNote(editorName, privateText, -10, true)
+stamp = stamp + 1 / 3600
+addon:CreateNote(editorName, "", 6, false)
+local current = env.iWRDatabase[ratingKey]
+saveRating()
+assert(state.popup and state.popupDetails:find(privateText, 1, true) and env.iWRDatabase[ratingKey] == current,
+    "a blank update finds the latest written note in history and waits for a decision")
+state.popup.OnButton3()
+assert(env.iWRDatabase[ratingKey][1] == "" and env.iWRDatabase[ratingKey][2] == 6
+    and env.iWRDatabase[ratingKey][9] == nil and addon:GetLastWrittenNote(env.iWRDatabase[ratingKey]) == privateText,
+    "Rating Only saves a blank entry, keeps the history, and applies the chosen sharing setting")
+saveRating()
+state.popup.OnAccept()
+assert(env.iWRDatabase[ratingKey][1] == privateText and env.iWRDatabase[ratingKey][9] == true and editorPersonal,
+    "a carried personal note stays personal even when the new rating was marked shared")
+addon:SyncWithWhitelist()
+fixture.advance(12)
+assert(reader.env.iWRDatabase[ratingKey] and reader.env.iWRDatabase[ratingKey][1] == "",
+    "the reader only sees the prior shared rating and never receives the carried personal text")
+for _, saved in ipairs(reader.env.iWRDatabase[ratingKey][10] or {}) do assert(saved[1] ~= privateText) end
+
+editorPersonal = false
+editorText = "A new note"
+saveRating()
+assert(not state.popup and env.iWRDatabase[ratingKey][1] == editorText, "written updates save immediately")
+editorText = ""
+saveRating()
+state.popup.OnAccept()
+assert(env.iWRDatabase[ratingKey][1] == "A new note" and editorText == "A new note"
+    and not env.iWRDatabase[ratingKey][9], "keeping a shared note restores its text as the current shared note")
+editorRating = -10
+local before = env.iWRDatabase[ratingKey]
+saveRating()
+assert(state.popup and env.iWRDatabase[ratingKey] == before, "a prefilled note prompts when the rating flips sides")
+if state.popup.OnCancel then state.popup.OnCancel() end
+assert(env.iWRDatabase[ratingKey] == before, "Cancel never saves")
+editorText = "A changed draft"
+state.popup.OnAccept()
+assert(env.iWRDatabase[ratingKey] == before, "a prompt cannot commit a stale editor draft")
+editorText = "A new note"
+saveRating()
+env.iWRDatabase[ratingKey][1] = "Updated during sync"
+state.popup.OnAccept()
+assert(env.iWRDatabase[ratingKey][1] == "Updated during sync", "a concurrent update cannot be overwritten by a stale prompt")
+env.iWRDatabase[ratingKey][1] = editorText
+saveRating()
+state.combat = true
+state.popup.OnButton3()
+assert(env.iWRDatabase[ratingKey][1] == editorText, "the choice cannot save after entering combat")
+print("PASS: rating-only saves, explicit note carryover, privacy, sign changes, cancellation, and stale confirmations")

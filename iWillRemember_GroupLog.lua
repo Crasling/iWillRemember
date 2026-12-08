@@ -154,6 +154,11 @@ function iWR:ClearGroupLog()
     self:DebugMsg("Group log cleared.", 3)
 end
 
+local function isPvEInstance(visit)
+    return visit.instanceType == "party" or visit.instanceType == "raid"
+        or (visit.isInstance and visit.instanceType ~= "pvp" and visit.instanceType ~= "arena")
+end
+
 function iWR:GetGroupLogSummary(entry)
     local visits = entry.visits or {}
     local latestZone
@@ -161,14 +166,13 @@ function iWR:GetGroupLogSummary(entry)
         local visit = visits[index]
         local zone = type(visit) == "table" and visit.zone
         if type(zone) == "string" and zone ~= "" then
-            if visit.instanceType == "party" or visit.instanceType == "raid"
-                or (visit.isInstance and visit.instanceType ~= "pvp" and visit.instanceType ~= "arena") then
-                return zone
-            end
+            if isPvEInstance(visit) then return zone, zone end
             latestZone = latestZone or zone
         end
     end
-    return latestZone or entry.zone or ""
+    if latestZone then return latestZone end
+    local zone = entry.zone or ""
+    return zone, zone ~= "" and isPvEInstance(entry) and zone or nil
 end
 
 function iWR:GetGroupLogVisitLines(entry)

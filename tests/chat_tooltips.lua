@@ -5,6 +5,8 @@ end
 local source = read("iWillRemember_iWRFunctions.lua")
 local first = assert(source:find("local chatIconTooltipEventsRegistered", 1, true))
 local last = assert(source:find("function iWR:HandleHyperlink", first, true))
+local previewStart = assert(source:find("function iWR:GetNotePreview", 1, true))
+local previewEnd = assert(source:find("function StripColorCodes", previewStart, true))
 local secret = setmetatable({}, { __tostring = function() error("secret value was formatted") end })
 local addon, callbacks, logs = {}, {}, {}
 local env = setmetatable({ iWR = addon }, { __index = _G }); env._G = env
@@ -13,6 +15,8 @@ env.iWRSettings = { ShowChatIcons = true, TooltipShowAuthor = true }
 env.iWRDatabase = { ["Party Member-Forever"] = { "Helpful healer", 6, nil, "Party Member", "2026-11-08", "Note Author" } }
 addon.L = { ChatIconTooltipTitle = "iWR: %s", ChatIconTooltipPlayer = "Player: %s",
     DetailAuthor = "Author:", ChatIconTooltipClick = "Click to open the note" }
+addon.CONSTANTS, addon.Colors = { TOOLTIP_MAX_LINE_LENGTH = 40 }, {}
+function addon:IsSharingSecret(value) return env.issecretvalue(value) end
 function addon:NormalizePlayerDatabaseKey(key) return key end
 function addon:GetPlayerDatabaseKey() return "Party Member-Forever", "Party Member", "Forever" end
 function addon:IsForeverClient() return true end
@@ -36,7 +40,7 @@ function env.EventRegistry:RegisterCallback(event, callback, owner)
     callbacks[event] = function(...) callback(owner, ...) end
 end
 local setup = "local iWR = ...\nlocal L = iWR.L\nlocal function StripColorCodes(v) return v end\n"
-    .. source:sub(first, last - 1) .. "\nreturn AddRelationshipIconToChat"
+    .. source:sub(previewStart, previewEnd - 1) .. source:sub(first, last - 1) .. "\nreturn AddRelationshipIconToChat"
 local filter = assert(load(setup, "chat tooltip callbacks", "t", env))(addon)
 local registry = env.EventRegistry
 env.EventRegistry = nil

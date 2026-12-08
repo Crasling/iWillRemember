@@ -50,10 +50,10 @@ local loginFrame = CreateFrame("Frame")
 loginFrame:RegisterEvent("PLAYER_LOGIN")
 
 loginFrame:SetScript("OnEvent", function()
-    C_Timer.After(5, function()
+    C_Timer.After(iWR.CONSTANTS.LOGIN_SYNC_DELAY, function()
         iWR:ActivateSharingRuleset()
         iWR:SaveRulesetStorage()
-        iWR:SendFullDBUpdateToWhitelist()
+        iWR:SyncWhitelistAutomatically()
     end)
 end)
 

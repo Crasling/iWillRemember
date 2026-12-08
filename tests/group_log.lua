@@ -69,10 +69,15 @@ assert(#first.visits == 6, "another entrance to the same dungeon is retained as 
 assert(addon:GetGroupLogSummary(first) == "Wailing Caverns", "the latest dungeon appears in the collapsed row")
 local laterZone = env.CopyTable(first)
 laterZone.visits[#laterZone.visits + 1] = { zone = "Durotar", isInstance = false }
-assert(addon:GetGroupLogSummary(laterZone) == "Wailing Caverns", "a later outdoor zone does not replace a dungeon")
+local summary, noteLocation = addon:GetGroupLogSummary(laterZone)
+assert(summary == "Wailing Caverns" and noteLocation == summary, "a later outdoor zone does not replace a dungeon")
 assert(addon:GetGroupLogSummary({ visits = { { zone = "The Barrens" }, { zone = "Durotar" } } }) == "Durotar",
     "without a dungeon the latest zone appears in the collapsed row")
 assert(addon:GetGroupLogSummary({ zone = "Old Dungeon" }) == "Old Dungeon", "legacy rows keep their location")
+local _, legacyDungeon = addon:GetGroupLogSummary({ zone = "Old Dungeon", isInstance = true })
+assert(legacyDungeon == "Old Dungeon", "legacy dungeon rows can prefill their location")
+local _, battleground = addon:GetGroupLogSummary({ zone = "Warsong Gulch", isInstance = true, instanceType = "pvp" })
+assert(battleground == nil, "battlegrounds do not get a dungeon note")
 reload(); log()
 assert(#entries == 2 and #first.visits == 6, "reload in the same instance preserves the group and current visit")
 addon:OnGroupLogWorldEvent("PLAYER_ENTERING_WORLD", false, true)
@@ -130,11 +135,14 @@ print("PASS: group-session rows, reloads, zone/dungeon history, repeat visits, d
 
 -- Minimal widgets support the real row builder and its expand/dismiss buttons.
 local widgets = {}
-local function widget()
-    local value = { shown = true, height = 34, width = 650, scripts = {} }
+local function widget(parent)
+    local value = { shown = true, height = 34, width = 650, scripts = {}, parent = parent, points = {} }
     local methods = {}
     function methods:SetScript(name, callback) self.scripts[name] = callback end
     function methods:SetText(text) self.text = text end
+    function methods:SetPoint(point, relative, relativePoint, x, y)
+        self.points[point] = { relative, relativePoint, x, y }
+    end
     function methods:SetHeight(height) self.height = height end
     function methods:SetWidth(width) self.width = width end
     function methods:GetHeight() return self.height end
@@ -145,13 +153,16 @@ local function widget()
     function methods:SetShown(shown) self.shown = shown end
     function methods:GetVerticalScroll() return rawget(self, "scroll") or 0 end
     function methods:SetVerticalScroll(value) self.scroll = value end
-    function methods:CreateTexture() return widget() end
-    function methods:CreateFontString() return widget() end
-    setmetatable(value, { __index = function(_, name) return methods[name] or function() end end })
+    function methods:CreateTexture() return widget(self) end
+    function methods:CreateFontString() return widget(self) end
+    setmetatable(value, { __index = function(_, name)
+        if methods[name] then return methods[name] end
+        if name:match("^[A-Z]") then return function() end end
+    end })
     widgets[#widgets + 1] = value
     return value
 end
-env.CreateFrame = function() return widget() end
+env.CreateFrame = function(_, _, parent) return widget(parent) end
 env.glContainer, env.glEmptyText, env.glScrollFrame = widget(), widget(), widget()
 env.glScrollFrame.height = 100
 env.IWR_RACE_ICONS, env.CLASS_ICON_TCOORDS, env.RAID_CLASS_COLORS = {}, {}, {}
@@ -160,28 +171,55 @@ function addon:StyleButton() end
 addon.StyleSettingsButton = function() end
 local file = assert(io.open("iWillRemember_Frames.lua", "rb"))
 local source = file:read("*a"):gsub("\r\n", "\n"); file:close()
-source = assert(source:match("local glRowCache = %{%}.-\nend\n"))
+local rowStart = assert(source:find("local glRowCache", 1, true))
+source = source:sub(rowStart, assert(source:find("local gwFormCard", rowStart, true)) - 1)
 assert(load(source, "Group Log rows", "t", env))()
-entries[1] = first
+entries[1], entries[2] = { name = "Outdoor Player", zone = "The Barrens" }, laterZone
 addon:PopulateGroupLog()
-local row
-for _, item in ipairs(widgets) do if type(rawget(item, "expand")) == "table" then row = item; break end end
+local row, nextRow
+for _, item in ipairs(widgets) do
+    if type(rawget(item, "expand")) == "table" then
+        if not row then row = item else nextRow = item; break end
+    end
+end
 assert(row and row:GetHeight() == 34 and row.expandText.text == "+", "session row starts collapsed")
 assert(row.zoneText.text == "Wailing Caverns", "the collapsed row names the latest dungeon before expansion")
+assert(nextRow.points.TOPLEFT[1] == row and nextRow.points.TOPLEFT[2] == "BOTTOMLEFT",
+    "following rows move with the expanded row without being positioned again")
+local opened
+function addon:MenuOpen(...) opened = { ... } end
+function addon:DatabaseClose() end
+row.editBtn.scripts.OnClick()
+assert(opened[1] == first.name and opened[4] == "Wailing Caverns", "Add Note passes the latest dungeon to the editor")
+nextRow.editBtn.scripts.OnClick()
+assert(opened[1] == "Outdoor Player" and opened[4] == nil, "outdoor entries keep the note blank")
+local populate, visitFormatter = addon.PopulateGroupLog, addon.GetGroupLogVisitLines
+local visitFormats = 0
+addon.PopulateGroupLog = function() error("toggling a row must not repopulate the Group Log") end
+addon.GetGroupLogVisitLines = function(self, entry)
+    visitFormats = visitFormats + 1
+    return visitFormatter(self, entry)
+end
 row.expand.scripts.OnClick()
-local visitText = addon:GetGroupLogVisitLines(first)
-assert(row:GetHeight() > 34 and #row.visitLines == #first.visits, "expansion creates a separate line for each retained visit")
+local visitText = visitFormatter(addon, laterZone)
+assert(row.visitContent.shown and row:GetHeight() > 34 and #row.visitLines == #laterZone.visits,
+    "expansion creates a separate line for each retained visit")
 for index, text in ipairs(visitText) do
     assert(row.visitLines[index].shown and row.visitLines[index].text == text,
         "each visit's zone and timestamp is rendered in its own visible line")
 end
 assert(row.visitLines[4].text:find("Wailing Caverns", 1, true), "the expanded history includes later dungeon visits")
+env.glScrollFrame:SetVerticalScroll(50)
 row.expand.scripts.OnClick()
-assert(row:GetHeight() == 34, "collapse restores a compact row")
-for _, line in ipairs(row.visitLines) do assert(not line.shown, "collapse hides every history line") end
+assert(row:GetHeight() == 34 and not row.visitContent.shown and env.glScrollFrame:GetVerticalScroll() == 0,
+    "collapse hides the visit block and clamps the scroll position")
+row.expand.scripts.OnClick()
+assert(visitFormats == 1, "reopening the same history reuses its formatted visit labels")
+row.expand.scripts.OnClick()
+addon.PopulateGroupLog, addon.GetGroupLogVisitLines = populate, visitFormatter
 local sixVisits = env.CopyTable(first)
 while #sixVisits.visits > 6 do table.remove(sixVisits.visits) end
-entries[1] = sixVisits
+entries[2] = sixVisits
 addon:PopulateGroupLog()
 row.expand.scripts.OnClick()
 assert(row:GetHeight() == 34 + 6 * 18 + 10 and addon:GetGroupLogSummary(sixVisits) == "Wailing Caverns",
@@ -192,7 +230,7 @@ for index = 1, 6 do
 end
 assert(not row.visitLines[7].shown, "reusing a row with fewer visits hides the previous player's extra lines")
 row.dismissBtn.scripts.OnClick()
-assert(#entries == 0, "dismiss removes the intended session row")
+assert(#entries == 1 and entries[1].name == "Outdoor Player", "dismiss removes the intended session row")
 print("PASS: actual Group Log expand, collapse, and dismiss controls")
 
 local battleground = fixture.client("Battleground Owner")
