@@ -127,35 +127,63 @@ assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == n
 local menus = {}
 env.Menu = { ModifyMenu = function(tag, callback) menus[tag] = callback end }
 addon.DatabaseClose = noop
-local function portraitButton(tag, context)
-    local button
-    menus[tag](env.TargetFrame, {
-        CreateDivider = noop,
-        CreateTitle = noop,
+local function portraitButton(tag, context, owner)
+    local button, edits = nil, 0
+    menus[tag](owner or env.TargetFrame, {
+        CreateDivider = function() edits = edits + 1 end,
+        CreateTitle = function() edits = edits + 1 end,
         CreateButton = function(_, title, click)
             assert(title == addon.L.CreateNote)
+            edits = edits + 1
             button = click
         end,
     }, context)
-    return button
+    return button, edits
 end
+local function assertStockMenu(tag, context, reason, owner)
+    local button, edits = portraitButton(tag, context, owner)
+    assert(not button and edits == 0, reason)
+end
+surname = nil
+env.TargetFrame.GetRect = function() return 0, 0, 100, 60 end
 for _, tag in ipairs({ "MENU_UNIT_PLAYER", "MENU_UNIT_ENEMY_PLAYER", "MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER" }) do
     addon:ModifyMenuForContext(tag)
-    local button = assert(portraitButton(tag, { unit = "target", name = secret, realm = secret, fullName = secret }),
-        "protected menu fields do not suppress Create Note when the unit has a readable name")
+    local button = assert(portraitButton(tag, { unit = "target", name = "Example" }),
+        "readable portrait menus offer Create Note")
     button()
     assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note)
+    assertStockMenu(tag, { unit = "target", name = secret },
+        "protected menu fields prevent all menu edits even when UnitName is readable")
 end
-first, full = "Example Surname", secret
+local portraitContext = { fromTargetFrame = true, name = "Example" }
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "secret frame geometry prevents all menu edits", {
+    GetRect = function() return 0, secret, 100, 60 end,
+})
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "forbidden owner frames prevent all menu edits", {
+    IsForbidden = function() return true end,
+})
+env.C_Secrets = { ShouldUnitIdentityBeSecret = function(unit)
+    assert(unit == "target")
+    return true
+end }
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "the client's unit privacy flag prevents all menu edits")
+env.C_Secrets.ShouldUnitIdentityBeSecret = function() return false end
+state.combat = true
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "combat portraits stay with Blizzard's menu")
+state.combat = false
+local capturedButton = assert(portraitButton("MENU_UNIT_PLAYER", portraitContext),
+    "an unrestricted portrait menu can use its target token")
+first, surname, full = "Example Surname", secret, secret
 assert(tooltipHasNote(), "a readable full UnitName is sufficient even with a protected second return")
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "a protected UnitName field still keeps the portrait menu stock")
 first = secret
-local openBlank = assert(portraitButton("MENU_UNIT_ENEMY_PLAYER", { fromTargetFrame = true, name = secret }),
-    "a fully restricted portrait still offers Create Note")
+assertStockMenu("MENU_UNIT_ENEMY_PLAYER", { fromTargetFrame = true, name = secret },
+    "a fully restricted portrait has no added section")
 first, surname, full = "Another", "Player", "Another Player"
-openBlank()
-assert(env.iWRNameInput.text == addon.L.DefaultNameInput and env.iWRNoteInput.text == addon.L.DefaultNoteInput,
-    "a restricted portrait opens an empty editor even if the target has changed")
-print("PASS: target-name autofill and portrait Create Note with readable and protected names")
+capturedButton()
+assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note,
+    "the portrait's note still opens for the intended player if the target changes")
+print("PASS: portrait Create Note, ordinary target autofill, and untouched menus during secret layout or combat")
 
 addon.GameTocVersion = 110200
 first, surname, full = "Example", "Otherrealm", "Example-Otherrealm"

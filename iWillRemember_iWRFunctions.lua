@@ -2953,17 +2953,31 @@ function iWR:ModifyMenuForContext(menuType)
         if not iWR:IsSharingSecret(value) and type(value) == "string" and value ~= "" then return value end
     end
     Menu.ModifyMenu(menuType, function(ownerRegion, rootDescription, contextData)
+        if iWR:IsSharingSecret(ownerRegion) or iWR:IsSharingSecret(rootDescription)
+            or iWR:IsSharingSecret(contextData) then return end
+        if type(contextData) ~= "table" then contextData = nil end
+        if contextData and (iWR:IsSharingSecret(contextData.name) or iWR:IsSharingSecret(contextData.realm)
+            or iWR:IsSharingSecret(contextData.fullName) or iWR:IsSharingSecret(contextData.guid)
+            or iWR:IsSharingSecret(contextData.unit) or iWR:IsSharingSecret(contextData.unitToken)
+            or iWR:IsSharingSecret(contextData.fromTargetFrame)) then return end
+        if ownerRegion and ownerRegion.IsForbidden
+            and iWR:SharingCall(ownerRegion.IsForbidden, ownerRegion) ~= false then return end
+        if portraitMenu then
+            -- Blizzard lays out the menu after this callback. A readable name
+            -- from another API does not make protected menu geometry safe.
+            if iWR.State.InCombat or iWR:SharingCall(InCombatLockdown) then return end
+            if ownerRegion and ownerRegion.GetRect
+                and type(iWR:SharingCall(ownerRegion.GetRect, ownerRegion)) ~= "number" then return end
+        end
+
         -- Exit early if the LFG browser is open
         if LFGBrowseFrame and LFGBrowseFrame:IsVisible() and menuType == "MENU_UNIT_FRIEND" then
             iWR:DebugMsg("Skipping menu modification because LFG browser is visible.", 2)
             return
         end
 
-        if iWR:IsSharingSecret(contextData) or type(contextData) ~= "table" then contextData = nil end
-        if iWR:IsSharingSecret(ownerRegion) then ownerRegion = nil end
         local playerName = contextData and readableString(contextData.name)
         local playerRealm = contextData and readableString(contextData.realm)
-        local realmRestricted = contextData and iWR:IsSharingSecret(contextData.realm)
         local playerClass, playerRace, playerFaction
         local usingGuildRosterIdentity = false
 
@@ -3006,7 +3020,7 @@ function iWR:ModifyMenuForContext(menuType)
             end
         end
 
-        -- The menu's display names may be restricted even when the unit name is readable.
+        -- Forever's menu may only provide a first name. Prefer the full unit identity.
         local unitToken
         if not usingGuildRosterIdentity then
             unitToken = contextData and (readableString(contextData.unit) or readableString(contextData.unitToken))
@@ -3014,8 +3028,7 @@ function iWR:ModifyMenuForContext(menuType)
             if not unitToken and ownerRegion and ownerRegion.GetAttribute then
                 unitToken = readableString(iWR:SharingCall(ownerRegion.GetAttribute, ownerRegion, "unit"))
             end
-            if not unitToken and contextData and not iWR:IsSharingSecret(contextData.fromTargetFrame)
-                and contextData.fromTargetFrame == true then unitToken = "target" end
+            if not unitToken and contextData and contextData.fromTargetFrame == true then unitToken = "target" end
         end
 
         local menuGUID = contextData and readableString(contextData.guid)
@@ -3033,7 +3046,14 @@ function iWR:ModifyMenuForContext(menuType)
         end
 
         if unitToken then
-            local unitName, unitRealm = iWR:GetUnitPlayerIdentity(unitToken)
+            if portraitMenu then
+                local identityRestricted = C_Secrets and C_Secrets.ShouldUnitIdentityBeSecret
+                if type(identityRestricted) == "function" and iWR:SharingCall(identityRestricted, unitToken) ~= false then
+                    return
+                end
+                if not iWR:SharingCall(UnitName, unitToken) then return end
+            end
+            local unitName, unitRealm = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, unitToken)
             if unitName and unitName ~= "" then
                 playerName = unitName
                 playerRealm = unitRealm
@@ -3048,14 +3068,10 @@ function iWR:ModifyMenuForContext(menuType)
             end
         end
 
-        if realmRestricted and not iWR:IsForeverClient() and not usingGuildRosterIdentity and not playerRealm then
-            playerName = nil
-        end
         local databaseKey, resolvedName, resolvedRealm = iWR:GetPlayerDatabaseKey(playerName, playerRealm)
-        if not databaseKey and not portraitMenu then return end
-        local menuName = resolvedName or L["DefaultNameInput"]
-        if databaseKey and not iWR:IsForeverClient() and resolvedRealm ~= iWR.CurrentRealm then menuName = databaseKey end
-        if databaseKey then iWR:DebugMsg("Right-click menu opened for: [" .. databaseKey .. "].", 3) end
+        if not databaseKey then return end
+        local menuName = not iWR:IsForeverClient() and resolvedRealm ~= iWR.CurrentRealm and databaseKey or resolvedName
+        iWR:DebugMsg("Right-click menu opened for: [" .. databaseKey .. "].", 3)
 
         -- Create UI elements
         rootDescription:CreateDivider()

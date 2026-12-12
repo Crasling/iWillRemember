@@ -2,6 +2,10 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.24.14 - Portrait Menu Hotfix
+--------------------------------------------------------------------------------
+[FIXED] Prevent a Lua error when right-clicking protected player portraits.
+
 v0.24.13 - Notes & Sharing
 --------------------------------------------------------------------------------
 [ADDED] Review shared note removals together and apply a choice to selected players.
