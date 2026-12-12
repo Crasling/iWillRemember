@@ -24,7 +24,7 @@ env.iWRSettings.DataSharing = false
 env.iWRNameInput, env.iWRNoteInput = { ClearFocus = function() end }, { ClearFocus = function() end }
 function addon:GetTypeName() return "Hated" end
 function addon:GetCurrentTimeByHours() return 1000000, "2026-11-09" end
-for _, method in ipairs({ "VerifyInputName", "VerifyInputNote", "CreateNote", "AddNewNote", "ClearNote", "GetLastWrittenNote", "GetNotePreview",
+for _, method in ipairs({ "VerifyInputName", "VerifyInputNote", "CreateNote", "AddNewNote", "ClearNote", "GetLastWrittenNote", "GetPlainNoteText", "GetNotePreview",
     "ColorizePlayerNameByClass", "GetDatabaseEntry", "DebugMsg" }) do
     local body = assert(source:match("(function iWR:" .. method .. "%b().-\nend)"), method)
     assert(load("local L = iWR.L\n" .. body, method, "t", env))()
@@ -106,6 +106,17 @@ assert(not env.iWRDatabase[key] and env.iWRSettings.DeletedEntries[key],
 targetName, targetRealm = "Different", "Person"
 addon:CreateNote("Manual Player", "Manual", 6, true)
 assert(env.iWRDatabase["Manual Player-Forever"][12] == "", "a different target cannot supply another player's identity details")
+local selected = { key = "Selected Druid-Forever", class = "DRUID", race = "Tauren", faction = "Horde" }
+addon:AddNewNote("Selected Druid", "Saved from the editor", 6, true, selected)
+local savedSelection = env.iWRDatabase[selected.key]
+assert(savedSelection[8] == "Horde" and savedSelection[12] == "DRUID" and savedSelection[13] == "Tauren"
+    and savedSelection[4] == "|cFFFF7D0ASelected Druid", "the saved note retains the editor's player details and class color")
+addon:AddNewNote("Another Name", "An edited name", 6, true, selected)
+local renamed = env.iWRDatabase["Another Name-Forever"]
+assert(renamed[8] == "" and renamed[12] == "" and renamed[13] == "", "changing the name drops mismatched editor metadata")
+addon:AddNewNote("Selected Druid", "Updated without new details", 6, true)
+assert(env.iWRDatabase[selected.key][8] == "Horde" and env.iWRDatabase[selected.key][13] == "Tauren",
+    "a later edit keeps the previously saved race and faction")
 addon.GameTocVersion = 110200
 targetName, targetRealm = "Argonous", "Otherrealm"
 local nativeKey, _, _, targetMatches = addon:ResolveNoteIdentity("Argonous")

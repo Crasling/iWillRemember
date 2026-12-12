@@ -2,6 +2,15 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.24.13 - Notes & Sharing
+--------------------------------------------------------------------------------
+[ADDED] Review shared note removals together and apply a choice to selected players.
+[ADDED] Choose whether to show full notes in tooltips.
+[FIXED] Keep shared remembers your choice when the same contact syncs again.
+[FIXED] Scroll through long notes while the editor has focus.
+[FIXED] Restored target-name autofill and Create Note on player portraits.
+[FIXED] Notes keep known class, race, and faction when you select a suggested player.
+
 v0.24.12 - Notes, Keybinds & Sharing
 --------------------------------------------------------------------------------
 [ADDED] Bind keys for the note editor and database in WoW's Key Bindings menu.

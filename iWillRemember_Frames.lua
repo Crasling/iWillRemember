@@ -236,15 +236,17 @@ playerFactionStandalone:SetSize(22, 22)
 playerFactionStandalone:Hide()
 
 local function ResolvePlayerInputIdentity(name)
-    name = StripColorCodes(name or "")
+    if iWR:IsSharingSecret(name) or type(name) ~= "string" then return end
+    name = StripColorCodes(name)
     if name == "" or name == L["DefaultNameInput"] then return end
 
     local function Known(value)
-        return value ~= nil and value ~= "" and value ~= "UNKNOWN" and value or nil
+        return not iWR:IsSharingSecret(value) and type(value) == "string"
+            and value ~= "" and value ~= "UNKNOWN" and value or nil
     end
 
     local classToken, raceToken, factionToken
-    local databaseKey = iWR:GetPlayerDatabaseKey(name)
+    local databaseKey, _, _, targetMatches = iWR:ResolveNoteIdentity(name)
     local data = databaseKey and iWRDatabase[databaseKey]
     if data then
         classToken = Known(GetStoredClassToken(data))
@@ -253,7 +255,7 @@ local function ResolvePlayerInputIdentity(name)
     end
 
     local pending = iWR.PendingNoteIdentity
-    if pending and iWR:IsSamePlayerName(pending.name, name) then
+    if iWR:MatchesNoteMetadata(pending, databaseKey) then
         classToken = classToken or Known(pending.class)
         raceToken = raceToken or Known(pending.race)
         factionToken = factionToken or Known(pending.faction)
@@ -262,7 +264,8 @@ local function ResolvePlayerInputIdentity(name)
     local groupLog = iWRMemory and iWRMemory.GroupLog or {}
     for index = #groupLog, 1, -1 do
         local entry = groupLog[index]
-        if entry and iWR:IsSamePlayerName(entry.name, name) then
+        local entryName = entry and Known(entry.name)
+        if databaseKey and entryName and iWR:GetPlayerDatabaseKey(StripColorCodes(entryName), entry.realm) == databaseKey then
             classToken = classToken or Known(entry.class)
             raceToken = raceToken or Known(entry.race)
             factionToken = factionToken or Known(entry.faction)
@@ -270,27 +273,24 @@ local function ResolvePlayerInputIdentity(name)
         end
     end
 
-    if iWR:SharingCall(UnitExists, "target") and iWR:SharingCall(UnitIsPlayer, "target") then
-        local targetName = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, "target")
-        if targetName and iWR:IsSamePlayerName(targetName, name) then
-            local _, targetClass = iWR:SharingCall(UnitClass, "target")
-            local _, targetRace = iWR:SharingCall(UnitRace, "target")
-            classToken = classToken or targetClass
-            raceToken = raceToken or targetRace
-            factionToken = factionToken or iWR:SharingCall(UnitFactionGroup, "target")
-        end
+    if targetMatches and iWR:SharingCall(UnitExists, "target") and iWR:SharingCall(UnitIsPlayer, "target") then
+        local _, targetClass = iWR:SharingCall(UnitClass, "target")
+        local _, targetRace = iWR:SharingCall(UnitRace, "target")
+        classToken = classToken or Known(targetClass)
+        raceToken = raceToken or Known(targetRace)
+        factionToken = factionToken or Known(iWR:SharingCall(UnitFactionGroup, "target"))
     end
 
-    return classToken, raceToken, factionToken
+    return classToken, raceToken, factionToken, databaseKey
 end
 
 local currentInputIdentity
 local function UpdatePlayerInputIdentity()
-    local classToken, raceToken, factionToken = ResolvePlayerInputIdentity(iWRNameInput:GetText())
-    raceToken = raceToken and tostring(raceToken):upper() or nil
-    classToken = classToken and tostring(classToken):upper() or nil
-    factionToken = factionToken or IWR_RACE_FACTIONS[raceToken]
-    currentInputIdentity = { class = classToken, race = raceToken, faction = factionToken }
+    local classToken, raceToken, factionToken, key = ResolvePlayerInputIdentity(iWRNameInput:GetText())
+    local raceIconKey = raceToken and raceToken:upper()
+    classToken = classToken and classToken:upper()
+    factionToken = factionToken or IWR_RACE_FACTIONS[raceIconKey]
+    currentInputIdentity = { key = key, class = classToken, race = raceToken, faction = factionToken }
 
     playerRaceIcon:Hide()
     playerFactionIcon:Hide()
@@ -298,7 +298,7 @@ local function UpdatePlayerInputIdentity()
     playerFactionStandalone:Hide()
 
     local offset = 0
-    local raceTexture = IWR_RACE_ICONS[raceToken]
+    local raceTexture = IWR_RACE_ICONS[raceIconKey]
     if raceTexture then
         playerRaceIcon:ClearAllPoints()
         playerRaceIcon:SetPoint("LEFT", playerIdentityRow, "LEFT", offset, 0)
@@ -353,7 +353,7 @@ end)
 iWR:AttachAutocomplete(iWRNameInput, function()
     local suggestions = {}
     local seen = {}
-    local function AddSuggestion(name, realm, class, zone, date)
+    local function AddSuggestion(name, realm, class, race, faction, zone, date)
         local key, displayName, resolvedRealm = iWR:GetPlayerDatabaseKey(name, realm)
         if not key or seen[key] then return end
         seen[key] = true
@@ -365,6 +365,7 @@ iWR:AttachAutocomplete(iWRNameInput, function()
             value = displayName,
             label = classColor and ("|c" .. classColor.colorStr .. displayName .. "|r") or displayName,
             detail = detail,
+            identity = { key = key, class = class, race = race, faction = faction },
         }
     end
 
@@ -378,7 +379,8 @@ iWR:AttachAutocomplete(iWRNameInput, function()
                 local name, realm = iWR:SharingCall(iWR.GetUnitPlayerIdentity, iWR, unit)
                 if name then
                     local _, class = iWR:SharingCall(UnitClass, unit)
-                    AddSuggestion(name, realm, class)
+                    local _, race = iWR:SharingCall(UnitRace, unit)
+                    AddSuggestion(name, realm, class, race, iWR:SharingCall(UnitFactionGroup, unit))
                 end
             end
         end
@@ -388,11 +390,15 @@ iWR:AttachAutocomplete(iWRNameInput, function()
     for index = #groupLog, 1, -1 do
         local entry = groupLog[index]
         if entry then
-            AddSuggestion(StripColorCodes(entry.name or ""), entry.realm, entry.class, entry.zone, entry.date)
+            AddSuggestion(StripColorCodes(entry.name or ""), entry.realm, entry.class, entry.race,
+                entry.faction, entry.zone, entry.date)
         end
     end
     return suggestions
-end)
+end, { onSelect = function(entry)
+    iWR.PendingNoteIdentity = entry.identity
+    UpdatePlayerInputIdentity()
+end })
 
 -- ╭───────────────────────────────────────────╮
 -- │          Note Input                        │
@@ -411,49 +417,100 @@ local function ResizeNotePanel()
     iWRPanel:SetHeight(noteMenuHeight + noteField:GetHeight() - NOTE_FIELD_MIN_HEIGHT)
 end
 
-local noteScroll = CreateFrame("ScrollFrame", nil, noteField, "UIPanelScrollFrameTemplate")
-noteScroll:SetPoint("TOPLEFT", noteField, "TOPLEFT", 2, -2)
-noteScroll:SetPoint("BOTTOMRIGHT", noteField, "BOTTOMRIGHT", -20, 2)
-iWR.StyleSettingsScroll(noteScroll)
-if noteScroll.ScrollBar then
-    noteScroll.ScrollBar:Hide()
-    noteScroll:HookScript("OnScrollRangeChanged", function(self, _, verticalRange)
-        self.ScrollBar:SetShown(verticalRange > 0)
-    end)
-end
+local noteViewport = CreateFrame("Frame", nil, noteField)
+noteViewport:SetPoint("TOPLEFT", noteField, "TOPLEFT", 2, -2)
+noteViewport:SetPoint("BOTTOMRIGHT", noteField, "BOTTOMRIGHT", -20, 2)
+noteViewport:SetClipsChildren(true)
+local noteScrollbar = CreateFrame("Slider", nil, noteField)
+noteScrollbar:SetOrientation("VERTICAL")
+noteScrollbar:SetMinMaxValues(0, 0)
+noteScrollbar:EnableMouse(true)
+noteScrollbar:Hide()
+noteViewport.ScrollBar = noteScrollbar
+iWR.StyleSettingsScroll(noteViewport)
 
-iWRNoteInput = CreateFrame("EditBox", nil, noteScroll)
-iWRNoteInput:SetSize(288, NOTE_FIELD_MIN_HEIGHT - 4)
+iWRNoteInput = CreateFrame("EditBox", nil, noteViewport)
+iWRNoteInput:SetPoint("TOPLEFT", noteViewport, "TOPLEFT", 0, 0)
+iWRNoteInput:SetWidth(288)
 iWRNoteInput:SetMultiLine(true)
 iWRNoteInput:SetMaxBytes(iWR.CONSTANTS.MAX_NOTE_BYTES)
 iWRNoteInput:SetTextInsets(7, 7, 4, 4)
 iWRNoteInput:SetJustifyV("TOP")
-noteScroll:SetScrollChild(iWRNoteInput)
+
+-- Move the EditBox inside the clip frame so focus cannot reset a ScrollFrame's offset.
+local noteOffset, noteScrollRange = 0, 0
+local noteViewportHeight = NOTE_FIELD_MIN_HEIGHT - 4
+local manualNoteScroll, updatingNoteScrollbar
+local function SetNoteScroll(offset, layoutChanged)
+    offset = math.max(0, math.min(noteScrollRange, offset))
+    if offset ~= noteOffset then
+        noteOffset = offset
+        iWRNoteInput:SetPoint("TOPLEFT", noteViewport, "TOPLEFT", 0, noteOffset)
+    elseif not layoutChanged then
+        return
+    end
+    iWRNoteInput:SetHitRectInsets(0, 0, noteOffset, noteScrollRange - noteOffset)
+    updatingNoteScrollbar = true
+    if layoutChanged then noteScrollbar:SetMinMaxValues(0, noteScrollRange) end
+    noteScrollbar:SetValue(noteOffset)
+    updatingNoteScrollbar = false
+end
+noteScrollbar:SetScript("OnValueChanged", function(_, offset)
+    if updatingNoteScrollbar then return end
+    manualNoteScroll = true
+    SetNoteScroll(offset)
+end)
+
+local function ScrollNoteWithWheel(_, delta)
+    manualNoteScroll = true
+    SetNoteScroll(noteOffset - delta * 30)
+end
+for _, frame in ipairs({ noteField, noteViewport, noteScrollbar, iWRNoteInput }) do
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", ScrollNoteWithWheel)
+end
 
 local cursorTop, cursorHeight
 local function ScrollNoteCursorIntoView()
-    local top = noteScroll:GetVerticalScroll()
-    local viewportHeight = noteScroll:GetHeight()
-    local scroll = math.max(cursorTop + cursorHeight - viewportHeight, math.min(top, cursorTop))
-    noteScroll:SetVerticalScroll(math.max(0, math.min(noteScroll:GetVerticalScrollRange(), scroll)))
+    if manualNoteScroll or not cursorTop or not iWRNoteInput:HasFocus() then return end
+    local scroll = math.max(cursorTop + cursorHeight - noteViewportHeight, math.min(noteOffset, cursorTop))
+    SetNoteScroll(scroll)
 end
 
-iWRNoteInput:SetScript("OnTextChanged", function(self, userInput)
-    local _, size = self:GetFont()
-    local lines = math.max(1, self:GetNumLines())
-    local _, _, top, bottom = self:GetTextInsets()
-    local textHeight = math.ceil(lines * size + (lines - 1) * self:GetSpacing() + top + bottom)
-    local fieldHeight = math.max(NOTE_FIELD_MIN_HEIGHT, math.min(NOTE_FIELD_MAX_HEIGHT, textHeight + 4))
-    noteField:SetHeight(fieldHeight)
-    ResizeNotePanel()
-    self:SetHeight(math.max(fieldHeight - 4, textHeight))
-    noteScroll:UpdateScrollChildRect()
-    if userInput and self:HasFocus() and cursorTop then
-        ScrollNoteCursorIntoView()
-        return
+local function UpdateNoteLayout(self, resetScroll)
+    local contentHeight = self:GetHeight()
+    local fieldHeight = math.max(NOTE_FIELD_MIN_HEIGHT, math.min(NOTE_FIELD_MAX_HEIGHT, math.ceil(contentHeight) + 4))
+    noteViewportHeight = fieldHeight - 4
+    noteScrollRange = math.max(0, contentHeight - noteViewportHeight)
+    if fieldHeight ~= noteField:GetHeight() then
+        noteField:SetHeight(fieldHeight)
+        ResizeNotePanel()
     end
-    local scroll = userInput and math.min(noteScroll:GetVerticalScroll(), noteScroll:GetVerticalScrollRange()) or 0
-    noteScroll:SetVerticalScroll(scroll)
+    SetNoteScroll(resetScroll and 0 or noteOffset, true)
+    noteScrollbar:SetShown(noteScrollRange > 0)
+    ScrollNoteCursorIntoView()
+end
+
+-- WoW lays out wrapped EditBox text after OnTextChanged.
+iWRNoteInput:SetScript("OnSizeChanged", function(self) UpdateNoteLayout(self) end)
+local previousNoteText
+iWRNoteInput:SetScript("OnTextChanged", function(self, userInput)
+    local text = self:GetText()
+    local readable = not iWR:IsSharingSecret(text)
+    local changed = readable and text ~= previousNoteText
+    if changed then manualNoteScroll = not userInput end
+    previousNoteText = readable and text or nil
+    UpdateNoteLayout(self, changed and not userInput)
+end)
+iWRNoteInput:HookScript("OnMouseDown", function(_, button)
+    if button == "LeftButton" then manualNoteScroll = false end
+end)
+local noteNavigationKeys = { UP = true, DOWN = true, LEFT = true, RIGHT = true,
+    HOME = true, END = true, PAGEUP = true, PAGEDOWN = true }
+iWRNoteInput:HookScript("OnKeyDown", function(self, key)
+    if not manualNoteScroll or not self:HasFocus() or not noteNavigationKeys[key] then return end
+    manualNoteScroll = false
+    C_Timer.After(0, ScrollNoteCursorIntoView)
 end)
 SetupEditorInput(iWRNoteInput, noteField, L["DefaultNoteInput"], function(top, height)
     cursorTop, cursorHeight = top, height
@@ -759,14 +816,14 @@ function iWR:CaptureCombatNoteDraft()
     local note = enteredText(iWRNoteInput, L["DefaultNoteInput"])
     if not name and not note then return nil end
     local identity = currentInputIdentity or {}
-    return { name = name, note = note, class = identity.class, race = identity.race,
+    return { name = name, note = note, key = identity.key, class = identity.class, race = identity.race,
         faction = identity.faction, rating = currentSliderValue, personal = isPersonalNote }
 end
 
 function iWR:RestoreCombatNoteDraft(draft)
     if type(draft) ~= "table" or self.State.InCombat then return end
     self.PendingNoteIdentity = draft.name and {
-        name = StripColorCodes(draft.name), class = draft.class, race = draft.race, faction = draft.faction,
+        key = draft.key, name = StripColorCodes(draft.name), class = draft.class, race = draft.race, faction = draft.faction,
     } or nil
     iWRPanel:Show()
     iWRNameInput:SetText(draft.name or L["DefaultNameInput"])
@@ -805,7 +862,7 @@ saveNoteButton:SetScript("OnClick", function()
             end
         end
     else
-        iWR:AddNewNote(iWRNameInput:GetText(), iWRNoteInput:GetText(), currentSliderValue, isPersonalNote)
+        iWR:AddNewNote(iWRNameInput:GetText(), iWRNoteInput:GetText(), currentSliderValue, isPersonalNote, currentInputIdentity)
     end
 end)
 
@@ -895,7 +952,7 @@ local function BuildSimpleMenu()
             if value == 0 then
                 iWR:ClearNote(iWRNameInput:GetText())
             else
-                iWR:AddNewNote(iWRNameInput:GetText(), iWRNoteInput:GetText(), value, isPersonalNote)
+                iWR:AddNewNote(iWRNameInput:GetText(), iWRNoteInput:GetText(), value, isPersonalNote, currentInputIdentity)
             end
         end)
 
@@ -1885,7 +1942,7 @@ function iWR:PopulateDatabase()
                     local ttSign = data[2] > 0 and "+" or ""
                     local ttColor = iWR.Colors[data[2]] or iWR.Colors.Default
                     GameTooltip:AddLine(L["DetailType"] .. " " .. ttColor .. ttSign .. data[2] .. " — " .. iWR:GetTypeName(data[2]), 1, 0.82, 0)
-                    iWR:AddNotePreviewToTooltip(GameTooltip, data[1], ttColor, L["DetailNote"] .. " ")
+                    iWR:AddNoteToTooltip(GameTooltip, data[1], ttColor, L["DetailNote"] .. " ")
                     if data[6] then
                         GameTooltip:AddLine(L["DetailAuthor"] .. " " .. data[6], 1, 0.82, 0)
                     end
@@ -2296,7 +2353,7 @@ function iWR:PopulateDatabase()
                             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                             local typeName = iWR:GetTypeName(noteLevel) or ""
                             GameTooltip:AddLine(lvlColor .. lvlSign .. noteLevel .. " - " .. typeName, 1, 1, 1)
-                            iWR:AddNotePreviewToTooltip(GameTooltip, noteText, lvlColor)
+                            iWR:AddNoteToTooltip(GameTooltip, noteText, lvlColor)
                             if noteAuthor and noteAuthor ~= "" then
                                 GameTooltip:AddLine(L["DetailAuthor"] .. " " .. noteAuthor, 0.5, 0.5, 0.5)
                             end
@@ -2749,7 +2806,7 @@ function iWR:PopulateGroupLog()
                 menuName = capturedName .. "-" .. capturedRealm
             end
             local _, instance = iWR:GetGroupLogSummary(capturedEntry)
-            iWR:MenuOpen(menuName, capturedClass, capturedRace, instance)
+            iWR:MenuOpen(menuName, capturedClass, capturedRace, instance, capturedEntry.faction)
             iWR:DatabaseClose()
         end)
         row.editBtn:SetScript("OnEnter", function(self)

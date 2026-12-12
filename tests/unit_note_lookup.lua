@@ -5,8 +5,8 @@ local env, addon = state.env, state.addon
 local file = assert(io.open("iWillRemember_iWRFunctions.lua", "rb"))
 local source = file:read("*a"):gsub("\r\n", "\n")
 file:close()
-for _, method in ipairs({ "AddNoteToGameTooltip", "AddNotePreviewToTooltip", "GetNotePreview", "ShowDetailWindow",
-    "GetDatabaseEntry", "FormatNameAndRealm",
+for _, method in ipairs({ "AddNoteToGameTooltip", "AddNoteToTooltip", "GetPlainNoteText", "GetNotePreview", "ShowDetailWindow",
+    "GetDatabaseEntry", "FormatNameAndRealm", "MenuOpen", "ModifyMenuForContext", "VerifyInputNote",
     "SetTargetingFrame", "SetTargetFrameForeverDragon", "VerifyTargetClassinDB" }) do
     local body = assert(source:match("(function iWR:" .. method .. "%b().-\nend)"), method)
     assert(load("local L = iWR.L\n" .. body, method, "t", env))()
@@ -76,6 +76,9 @@ assert(addon.customFrame and addon.customFrame.shown and env.iWRNoteInput.text =
     "target frame and editor find the same note with no class or faction")
 assert(editorPersonal == true, "targeting a player with a personal note populates the editor with sharing disabled")
 env.iWRNameInput.focused = true
+env.iWRNameInput:SetText("")
+addon:SetTargetingFrame()
+assert(env.iWRNameInput.text == "Example Surname", "a focused empty editor still fills in the target name")
 env.iWRNameInput:SetText("Other")
 env.iWRNoteInput:SetText("Draft note")
 addon:SetTargetingFrame()
@@ -112,18 +115,75 @@ for _, field in ipairs({ 8, 12, 13 }) do
     assert(not env.issecretvalue(env.iWRDatabase[key][field]), "protected metadata is never written")
 end
 
+surname = secret
+env.iWRNameInput:SetText("")
+addon:SetTargetingFrame()
+assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note,
+    "targeting can use a readable full name when UnitName's second return is protected")
+addon:MenuOpen()
+assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note and editorPersonal,
+    "opening the editor with a live target uses the same full-name lookup")
+
+local menus = {}
+env.Menu = { ModifyMenu = function(tag, callback) menus[tag] = callback end }
+addon.DatabaseClose = noop
+local function portraitButton(tag, context)
+    local button
+    menus[tag](env.TargetFrame, {
+        CreateDivider = noop,
+        CreateTitle = noop,
+        CreateButton = function(_, title, click)
+            assert(title == addon.L.CreateNote)
+            button = click
+        end,
+    }, context)
+    return button
+end
+for _, tag in ipairs({ "MENU_UNIT_PLAYER", "MENU_UNIT_ENEMY_PLAYER", "MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER" }) do
+    addon:ModifyMenuForContext(tag)
+    local button = assert(portraitButton(tag, { unit = "target", name = secret, realm = secret, fullName = secret }),
+        "protected menu fields do not suppress Create Note when the unit has a readable name")
+    button()
+    assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note)
+end
+first, full = "Example Surname", secret
+assert(tooltipHasNote(), "a readable full UnitName is sufficient even with a protected second return")
+first = secret
+local openBlank = assert(portraitButton("MENU_UNIT_ENEMY_PLAYER", { fromTargetFrame = true, name = secret }),
+    "a fully restricted portrait still offers Create Note")
+first, surname, full = "Another", "Player", "Another Player"
+openBlank()
+assert(env.iWRNameInput.text == addon.L.DefaultNameInput and env.iWRNoteInput.text == addon.L.DefaultNoteInput,
+    "a restricted portrait opens an empty editor even if the target has changed")
+print("PASS: target-name autofill and portrait Create Note with readable and protected names")
+
 addon.GameTocVersion = 110200
-surname, full = "Otherrealm", "Example-Otherrealm"
+first, surname, full = "Example", "Otherrealm", "Example-Otherrealm"
 env.iWRDatabase["Example-Otherrealm"] = { note, -10, [4] = "Example" }
 assert(tooltipHasNote(), "native clients keep a readable cross-realm identity")
 print("PASS: full Forever names in tooltips and target frames, optional metadata, rejected fallbacks, and native realms")
 
 local longNote = "|cffff0000" .. string.rep("備", 299) .. "|r\nThe full note ends here."
 local lines = {}
-addon:AddNotePreviewToTooltip({ AddLine = function(_, line) lines[#lines + 1] = line end }, longNote)
+local tooltip = { AddLine = function(_, line) lines[#lines + 1] = line end }
+addon:AddNoteToTooltip(tooltip, longNote)
 assert(#lines == 2 and utf8.len(lines[1]) and utf8.len(lines[2]) and lines[2]:find("...", 1, true),
     "a tooltip displays two short UTF-8 lines with an ellipsis")
 assert(not table.concat(lines):find("ends here", 1, true) and addon:GetNotePreview(secret, 40) == "")
+lines = {}
+env.iWRSettings.TooltipShowFullNote = true
+addon:AddNoteToTooltip(tooltip, longNote .. "\r\n\r\nA final | character.", nil, "Note: ")
+assert(#lines > 2 and lines[1]:find("Note: ", 1, true)
+    and lines[#lines - 2]:find("The full note ends here.", 1, true)
+    and lines[#lines - 1] == " |r" and lines[#lines] == "A final || character.|r",
+    "full tooltips preserve the end, paragraph breaks, and literal pipes")
+local rendered = table.concat(lines):gsub("|r", "")
+assert(rendered:find(string.rep("備", 299), 1, true) and not rendered:find("...", 1, true),
+    "wrapping a long UTF-8 word leaves every character intact")
+local lineCount = #lines
+addon:AddNoteToTooltip(tooltip, secret)
+assert(#lines == lineCount, "full tooltips still skip protected values")
+env.iWRSettings.TooltipShowFullNote = false
 
 local function detailWidget(parent)
     return setmetatable({

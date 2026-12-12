@@ -9,6 +9,7 @@ local MANUAL_RECHECK, AUTOMATIC_RECHECK = 5, 30
 local REPLY_RESEND_INTERVAL, NAME_PROBE_INTERVAL = 10, 30
 local peers, controls, outgoing, incoming, completed = {}, {}, {}, {}, {}
 local session, sequence, roundRobin = "", 0, 0
+local removalReviewScheduled, resumeRemovalReview
 local worker = CreateFrame("Frame")
 local elapsed = 0
 worker:Hide()
@@ -163,9 +164,53 @@ local function keepEntryPersonal(id, entry)
             table.remove(outgoing, index)
         end
     end
-    refreshNotes()
     iWR:DebugMsg("Kept " .. StripColorCodes(entry[4]) .. " as personal after a shared removal.", 3)
 end
+
+local function scheduleRemovalReview()
+    if removalReviewScheduled then return end
+    removalReviewScheduled = true
+    local queuedSession = session
+    C_Timer.After(0.5, function()
+        if session ~= queuedSession then return end
+        removalReviewScheduled = nil
+        iWR:ProcessRemoveRequestQueue(true)
+        notify()
+    end)
+end
+
+-- Removal messages identify the player. Remember the choice for this contact
+-- and local copy so a later edit can still be reviewed.
+local function sharedRemovalCopyKey(entry, history)
+    local stamp = finite(entry[3]) and entry[3] or 0
+    local author = entry[history and 5 or 6]
+    author = plain(author, 160) and StripColorCodes(author) or ""
+    local text = plain(entry[1], iWR.CONSTANTS.MAX_NOTE_BYTES) and entry[1] or ""
+    local rating = entry[2]
+    if iWR:IsSharingSecret(rating) or type(rating) ~= "number" then rating = 0 end
+    return checksum(table.concat({ stamp, author, rating, text }, "\t"))
+end
+
+local function sharedRemovalReviewKey(entry)
+    local notes = { sharedRemovalCopyKey(entry) }
+    for _, note in ipairs(entry[10] or {}) do
+        notes[#notes + 1] = sharedRemovalCopyKey(note, true)
+    end
+    return table.concat(notes, ":")
+end
+
+local function rememberSharedRemoval(id, request)
+    local keeps = iWRMemory.KeptSharedRemovals or {}
+    iWRMemory.KeptSharedRemovals = keeps
+    local copyKey = sharedRemovalCopyKey(request.entry)
+    local kept = keeps[id]
+    if not kept or kept.copyKey ~= copyKey then
+        kept = { copyKey = copyKey, senders = {} }
+        keeps[id] = kept
+    end
+    for senderKey in pairs(request.senders) do kept.senders[senderKey] = true end
+end
+
 local function mergePayload(payload, sender)
     local ok, success, data = pcall(iWR.Deserialize, iWR, payload)
     if not ok or not success or type(data) ~= "table" then return false end
@@ -173,15 +218,22 @@ local function mergePayload(payload, sender)
         if not plain(data.name, 200) then return false end
         local id = iWR:NormalizePlayerDatabaseKey(data.name)
         local entry = id and iWRDatabase[id]
-        if entry and not entry[9] then
-            for _, request in ipairs(iWR.Queues.RemoveRequests) do
-                if request.NoteName == id and key(request.Sender) == key(sender) then return true end
+        local senderKey = key(sender)
+        local contact = senderKey and iWR:GetWhitelistEntry(sender)
+        if entry and not entry[9] and contact then
+            local keeps = iWRMemory.KeptSharedRemovals
+            local kept = keeps and keeps[id]
+            if kept and kept.senders[senderKey] and kept.copyKey == sharedRemovalCopyKey(entry) then return true end
+            local requests = iWR.Queues.RemoveRequests
+            local request = requests[id]
+            local scope = iWR:GetSharingScope()
+            if not request or request.entry ~= entry or request.scope ~= scope then
+                request = { entry = entry, scope = scope, senders = {} }
+                requests[id] = request
             end
-            if #iWR.Queues.RemoveRequests < 100 then
-                iWR.Queues.RemoveRequests[#iWR.Queues.RemoveRequests + 1] = {
-                    NoteName = id, Sender = sender, scope = iWR:GetSharingScope(),
-                }
-                iWR:ProcessRemoveRequestQueue()
+            if not request.senders[senderKey] then
+                request.senders[senderKey] = contact.name
+                scheduleRemovalReview()
             end
         end
         return true
@@ -454,12 +506,14 @@ function iWR:ForgetSharingPeer(name)
     for index = #outgoing, 1, -1 do if key(outgoing[index].name) == id then table.remove(outgoing, index) end end
     for index = #controls, 1, -1 do if key(controls[index].name) == id then table.remove(controls, index) end end
     incoming[id], completed[id] = nil, nil
+    self:ProcessRemoveRequestQueue()
 end
 function iWR:ResetSharingSession()
     peers, controls, outgoing, incoming, completed = {}, {}, {}, {}, {}
     session = token()
-    self.Queues.RemoveRequests, self.State.PopupActive = {}, false
-    if StaticPopup_Hide then StaticPopup_Hide("IWR_SHARED_REMOVE") end
+    self.Queues.RemoveRequests = {}
+    removalReviewScheduled, resumeRemovalReview = nil, nil
+    if self.SharedRemovalReview then self.SharedRemovalReview:Hide() end
     self:ResetSharingPresence()
     worker:Hide()
 end
@@ -750,37 +804,80 @@ worker:SetScript("OnUpdate", function(_, delta)
     end
 end)
 
-function iWR:ProcessRemoveRequestQueue()
-    if self.State.PopupActive or self:SharingCall(InCombatLockdown) then return end
-    local request = table.remove(self.Queues.RemoveRequests, 1)
-    if not request then return end
-    local entry = iWRDatabase[request.NoteName]
-    if request.scope ~= self:GetSharingScope() or not permitted(request.Sender) or not entry or entry[9] then
-        return self:ProcessRemoveRequestQueue()
+function iWR:GetPendingSharedRemovals()
+    local requests = self.Queues.RemoveRequests
+    local scope = self:GetSharingScope()
+    if not scope or iWRSettings.DataSharing == false then
+        wipe(requests)
+        return requests
     end
-    local function canApply()
-        return request.scope == self:GetSharingScope() and permitted(request.Sender)
-            and iWRDatabase[request.NoteName] == entry and not entry[9]
-    end
-    self.State.PopupActive = true
-    StaticPopupDialogs["IWR_SHARED_REMOVE"] = {
-        text = request.Sender .. " removed their note for " .. StripColorCodes(entry[4]) .. ". Remove your shared entry too?",
-        button1 = self.L["Yes"], button2 = self.L["No"], button3 = self.L["KeepAsPersonal"],
-        selectCallbackByIndex = true, timeout = 0, whileDead = true, hideOnEscape = true,
-        OnAccept = function()
-            if canApply() then
-                self:TombstoneEntireEntry(request.NoteName, entry)
-                iWRDatabase[request.NoteName] = nil
-                refreshNotes()
+    for id, request in pairs(requests) do
+        if request.scope ~= scope or iWRDatabase[id] ~= request.entry or request.entry[9] then
+            requests[id] = nil
+        else
+            for senderKey, sender in pairs(request.senders) do
+                if not self:GetWhitelistEntry(sender) then request.senders[senderKey] = nil end
             end
-        end,
-        OnCancel = function() end,
-        OnButton3 = function()
-            if canApply() then keepEntryPersonal(request.NoteName, entry) end
-        end,
-        OnHide = function() self.State.PopupActive = false; self:ProcessRemoveRequestQueue() end,
-    }
-    StaticPopup_Show("IWR_SHARED_REMOVE")
+            if not next(request.senders) then
+                requests[id] = nil
+            elseif not request.reviewKey then
+                request.reviewKey = sharedRemovalReviewKey(request.entry)
+            end
+        end
+    end
+    return requests
+end
+
+function iWR:ProcessRemoveRequestQueue(open)
+    if not next(self.Queues.RemoveRequests) and not self.SharedRemovalReview then return end
+    local requests = self:GetPendingSharedRemovals()
+    local review = self.SharedRemovalReview
+    local shown = review and review:IsShown()
+    if not next(requests) then
+        resumeRemovalReview = nil
+        if shown then review:Hide() end
+    elseif self:SharingCall(InCombatLockdown) then
+        resumeRemovalReview = open or shown or resumeRemovalReview
+        if shown then review:Hide() end
+    elseif self.ShowSharedRemovalReview and (open or shown or resumeRemovalReview) then
+        resumeRemovalReview = nil
+        self:ShowSharedRemovalReview(requests)
+    end
+end
+
+function iWR:ApplySharedRemovals(selected, action)
+    if self:SharingCall(InCombatLockdown) then return end
+    if action ~= "remove" and action ~= "personal" and action ~= "keep" then return end
+    local requests = self:GetPendingSharedRemovals()
+    local changed, remembered = false, false
+    for id, expected in pairs(selected) do
+        local request = requests[id]
+        if request and request == expected then
+            local reviewKey = sharedRemovalReviewKey(request.entry)
+            if request.reviewKey ~= reviewKey then
+                -- A sync can merge new notes into the same entry while review is open.
+                requests[id] = { entry = request.entry, scope = request.scope, senders = request.senders, reviewKey = reviewKey }
+            else
+                requests[id] = nil
+                if action == "remove" then
+                    self:TombstoneEntireEntry(id, request.entry)
+                    iWRDatabase[id] = nil
+                    if self.ExpandedEntries then self.ExpandedEntries[id] = nil end
+                    changed = true
+                elseif action == "personal" then
+                    keepEntryPersonal(id, request.entry)
+                    changed = true
+                else
+                    rememberSharedRemoval(id, request)
+                    remembered = true
+                end
+            end
+        end
+    end
+    if changed then refreshNotes()
+    elseif remembered then self:SaveRulesetStorage() end
+    self:ProcessRemoveRequestQueue()
+    notify()
 end
 function iWR:InitializeSharing()
     self:RegisterComm(PREFIX, "OnSharePacket")
@@ -805,7 +902,7 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "CAN_LOCAL_WHISPER_TARGET_RESPONSE", "WHO_LIST_UPDATE", "PLAYER_LOGOUT",
-    "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "GAME_RULES_CHANGED", "ACTIVE_GAME_MODE_UPDATED",
+    "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_ENTERING_WORLD", "GAME_RULES_CHANGED", "ACTIVE_GAME_MODE_UPDATED",
     "GUILD_ROSTER_UPDATE", "BN_FRIEND_INFO_CHANGED", "CHAT_MSG_SYSTEM",
     "CHAT_MSG_GUILD", "CHAT_MSG_PARTY", "CHAT_MSG_RAID", "CHAT_MSG_SAY", "CHAT_MSG_CHANNEL", "CHAT_MSG_WHISPER" }) do
     local valid = not C_EventUtils or iWR:SharingCall(C_EventUtils.IsEventValid, event)
@@ -829,6 +926,8 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_REGEN_ENABLED" then
         iWR:ActivateSharingRuleset()
         iWR:PumpSharingWho()
+        iWR:ProcessRemoveRequestQueue()
+    elseif event == "PLAYER_REGEN_DISABLED" then
         iWR:ProcessRemoveRequestQueue()
     elseif event == "GUILD_ROSTER_UPDATE" or event == "BN_FRIEND_INFO_CHANGED" then
         iWR:RefreshSharingRoster()

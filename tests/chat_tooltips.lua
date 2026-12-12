@@ -5,7 +5,7 @@ end
 local source = read("iWillRemember_iWRFunctions.lua")
 local first = assert(source:find("local chatIconTooltipEventsRegistered", 1, true))
 local last = assert(source:find("function iWR:HandleHyperlink", first, true))
-local previewStart = assert(source:find("function iWR:GetNotePreview", 1, true))
+local previewStart = assert(source:find("function iWR:GetPlainNoteText", 1, true))
 local previewEnd = assert(source:find("function StripColorCodes", previewStart, true))
 local secret = setmetatable({}, { __tostring = function() error("secret value was formatted") end })
 local addon, callbacks, logs = {}, {}, {}

@@ -154,11 +154,19 @@ local function client(name, options)
     function addon:PrintToChat() end
     function addon:GetCurrentTimeByHours() return 1000000 end
     function addon:UpdateTargetFrame() end
-    function addon:PopulateDatabase() end
+    function addon:PopulateDatabase() state.databaseRefreshes = (state.databaseRefreshes or 0) + 1 end
     function addon:UpdateTooltip() end
     function addon:RegisterComm(prefix, method) state.prefix, state.method = prefix, method end
     for _, file in ipairs({ "iWillRemember_SharingScope.lua", "iWillRemember_SharingPeers.lua", "iWillRemember_Sharing.lua" }) do
         assert(loadfile(file, "t", env))()
+    end
+    function addon:ShowSharedRemovalReview(requests)
+        if not self.SharedRemovalReview then
+            self.SharedRemovalReview = env.CreateFrame("Frame")
+            function self.SharedRemovalReview:IsShown() return self.shown end
+        end
+        self.SharedRemovalReview:Show()
+        state.reviewRequests = requests
     end
     assert(addon:ActivateSharingRuleset() == (not options.scopeSecret))
     addon:InitializeSharing()
@@ -457,16 +465,19 @@ for _, packet in ipairs(emptySync.sent) do
         "updated clients do not send databases to old receivers with the destructive merge bug")
 end
 q.combat = true
-p.addon:SendRemoveRequestToWhitelist("Incremental Person-Forever"); advance(5)
-assert(#q.addon.Queues.RemoveRequests == 1 and not q.popup, "removal confirmations wait for combat")
+local incrementalID = "Incremental Person-Forever"
+p.addon:SendRemoveRequestToWhitelist(incrementalID); advance(5)
+assert(q.addon.Queues.RemoveRequests[incrementalID] and not q.addon.SharedRemovalReview,
+    "removal review waits for combat")
 q.combat = false; q:event("PLAYER_REGEN_ENABLED")
-assert(q.popup, "a shared removal asks for confirmation")
-local confirmation = q.popup
+assert(q.addon.SharedRemovalReview:IsShown(), "a shared removal opens the review after combat")
+local confirmation = { [incrementalID] = q.reviewRequests[incrementalID] }
 q.addon:RemoveSharingContact(p.name)
-confirmation.OnAccept()
-assert(q.env.iWRDatabase["Incremental Person-Forever"], "revoking trust also invalidates an open confirmation")
-confirmation.OnButton3()
-assert(not q.env.iWRDatabase["Incremental Person-Forever"][9], "revoking trust also invalidates keep-as-personal")
+q.addon:ApplySharedRemovals(confirmation, "remove")
+assert(q.env.iWRDatabase[incrementalID] and not q.addon.SharedRemovalReview:IsShown(),
+    "revoking trust invalidates a selected removal and closes the empty review")
+q.addon:ApplySharedRemovals(confirmation, "personal")
+assert(not q.env.iWRDatabase[incrementalID][9], "revoking trust also invalidates keep-as-personal")
 q.env.iWRSettings.DataSharing = false
 before = #q.sent; p.addon:SyncWithWhitelist(); advance(5)
 assert(#q.sent == before, "disabling sharing prevents incoming requests from sending replies")
@@ -474,27 +485,69 @@ assert(#q.sent == before, "disabling sharing prevents incoming requests from sen
 local author, keeper, observer = client("Removal Author"), client("Personal Keeper"), client("Personal Observer")
 link(author, keeper); link(keeper, author); whitelist(author, keeper); whitelist(keeper, author)
 local keptId = "Retained Player-Forever"
+local secondKeptId, sharedId = "Another Retained-Forever", "Stay Shared-Forever"
+local firstRemovedId, secondRemovedId = "First Removed-Forever", "Second Removed-Forever"
+local editedId = "Edited Since Review-Forever"
 local retained = note("Retained Player")
 retained[10] = { { "earlier shared note", 1, 999998, "date", "Earlier Author", false } }
 author.env.iWRDatabase[keptId] = retained
+for _, id in ipairs({ secondKeptId, sharedId, firstRemovedId, secondRemovedId, editedId }) do
+    author.env.iWRDatabase[id] = note(id:match("^(.*)%-Forever$"))
+end
 author.addon:SyncWithWhitelist(); advance(10)
 local localCopy = assert(keeper.env.iWRDatabase[keptId])
 keeper.env.iWRDatabase["Unaffected Player-Forever"] = note("Unaffected Player")
 link(keeper, observer); link(observer, keeper); whitelist(keeper, observer); whitelist(observer, keeper)
 keeper.addon:RefreshSharingStatus(); advance(10)
 assert(not next(observer.env.iWRDatabase), "availability checks do not enqueue a new full snapshot")
+for _, id in ipairs({ keptId, secondKeptId, sharedId, firstRemovedId, secondRemovedId, editedId }) do
+    author.addon:SendRemoveRequestToWhitelist(id)
+end
+advance(10)
+assert(keeper.addon.SharedRemovalReview:IsShown(), "shared removals open a single review")
+local requests = keeper.reviewRequests
+local selectedCount = 0
+for _ in pairs(requests) do selectedCount = selectedCount + 1 end
+assert(selectedCount == 6, "all requests are available together before a decision")
+observer.addon:SendRemoveRequestToWhitelist(keptId); advance(5)
+assert(requests[keptId].senders[keeper.addon:GetSharingPlayerKey(author.name)] == author.name
+    and requests[keptId].senders[keeper.addon:GetSharingPlayerKey(observer.name)] == observer.name,
+    "two contacts removing the same player share one row")
+keeper.addon:ApplySharedRemovals({ [sharedId] = requests[sharedId] }, "keep")
+assert(keeper.env.iWRDatabase[sharedId] and not keeper.env.iWRDatabase[sharedId][9] and not requests[sharedId],
+    "Keep shared dismisses the request and preserves the note and its privacy setting")
+local authorKey = keeper.addon:GetSharingPlayerKey(author.name)
+local keptRecord = keeper.env.iWRRulesetStores.buckets[keeper.addon:GetSharingScope()].memory.KeptSharedRemovals[sharedId]
+assert(keptRecord.senders[authorKey], "the Keep shared decision is stored with the current ruleset")
+local beforeRepeat = #author.sent
+author.addon:SendRemoveRequestToWhitelist(sharedId); advance(5)
+local sentAgain = false
+for index = beforeRepeat + 1, #author.sent do
+    local packet = author.sent[index]
+    if packet.target == keeper.name and packet.message:find("\tDATA\t", 1, true) then sentAgain = true end
+end
+assert(sentAgain and not requests[sharedId], "the same contact's repeated removal is acknowledged without asking again")
+observer.addon:SendRemoveRequestToWhitelist(sharedId); advance(5)
+assert(requests[sharedId], "another contact can still ask about that player")
+keeper.addon:ApplySharedRemovals({ [sharedId] = requests[sharedId] }, "keep")
+assert(keptRecord.senders[authorKey] and keptRecord.senders[keeper.addon:GetSharingPlayerKey(observer.name)],
+    "keeping the note again remembers both contacts")
+keeper.env.iWRDatabase[sharedId][1] = "A new local version of the shared note"
+author.addon:SendRemoveRequestToWhitelist(sharedId); advance(5)
+assert(requests[sharedId], "a different local copy is eligible for a new decision")
+keeper.addon:ApplySharedRemovals({ [sharedId] = requests[sharedId] }, "keep")
 -- Queue a snapshot before the privacy choice, but prevent it from being sent.
 keeper.locked = true
 keeper.addon:SyncWithWhitelist()
-author.addon:SendRemoveRequestToWhitelist(keptId); advance(5)
-local popup = assert(keeper.popup, "shared deletion presents a decision")
-assert(popup.button3 == "Keep as personal" and popup.selectCallbackByIndex and popup.OnButton3 and popup.OnCancel,
-    "the modern popup routes all three buttons, including the no-change choice")
-popup.OnCancel()
-assert(keeper.env.iWRDatabase[keptId] == localCopy and not localCopy[9], "No keeps the note shared")
-popup.OnButton3()
-popup.OnHide()
-keeper.popup = nil
+local stale = requests[editedId]
+local newEntry = note("Edited Since Review")
+keeper.env.iWRDatabase[editedId] = newEntry
+keeper.addon:ApplySharedRemovals({ [editedId] = stale }, "remove")
+assert(keeper.env.iWRDatabase[editedId] == newEntry, "an old selection cannot remove a newly edited note")
+local beforeReviewRefresh = keeper.databaseRefreshes
+keeper.addon:ApplySharedRemovals({ [keptId] = requests[keptId], [secondKeptId] = requests[secondKeptId] }, "personal")
+assert(keeper.databaseRefreshes == beforeReviewRefresh + 1 and keeper.env.iWRDatabase[secondKeptId][9],
+    "a batch makes both copies personal and refreshes the database once")
 assert(keeper.env.iWRDatabase[keptId] == localCopy and localCopy[1] == retained[1] and localCopy[9],
     "Keep as personal retains the original note and sets its privacy flag")
 assert(localCopy[10][1][1] == "earlier shared note" and localCopy[10][1][6] == true,
@@ -502,9 +555,23 @@ assert(localCopy[10][1][1] == "earlier shared note" and localCopy[10][1][6] == t
 assert(not keeper.env.iWRSettings.DeletedEntries[keptId], "keeping as personal does not delete or tombstone the local note")
 assert(keeper.env.iWRRulesetStores.buckets[keeper.addon:GetSharingScope()].database[keptId][9],
     "the personal choice is saved in the active ruleset store")
+local beforeMerge = requests[firstRemovedId]
+local reviewedEntry = keeper.env.iWRDatabase[firstRemovedId]
+local mergedHistory = note("First Removed")
+mergedHistory[1], mergedHistory[3] = "History added by another sync", 999998
+keeper.addon:MergeNoteHistory(mergedHistory, reviewedEntry)
+keeper.addon:ApplySharedRemovals({ [firstRemovedId] = beforeMerge }, "remove")
+assert(keeper.env.iWRDatabase[firstRemovedId] == reviewedEntry and reviewedEntry[10]
+    and requests[firstRemovedId] ~= beforeMerge, "history merged during review requires a fresh selection")
+beforeReviewRefresh = keeper.databaseRefreshes
+keeper.addon:ApplySharedRemovals({ [firstRemovedId] = requests[firstRemovedId], [secondRemovedId] = requests[secondRemovedId] }, "remove")
+assert(keeper.databaseRefreshes == beforeReviewRefresh + 1 and not keeper.env.iWRDatabase[firstRemovedId]
+    and not keeper.env.iWRDatabase[secondRemovedId] and keeper.env.iWRSettings.DeletedEntries[firstRemovedId]
+    and keeper.env.iWRSettings.DeletedEntries[secondRemovedId], "batch removal deletes and tombstones both notes with one refresh")
 -- A recipient's deletion request must not invalidate a newly personal copy.
 author.addon:SendRemoveRequestToWhitelist(keptId); advance(5)
-assert(not keeper.popup and #keeper.addon.Queues.RemoveRequests == 0, "repeated shared removals ignore the personal copy")
+assert(not keeper.addon.SharedRemovalReview:IsShown() and not next(keeper.addon.Queues.RemoveRequests),
+    "repeated shared removals ignore the personal copy")
 keeper.locked = false
 keeper.addon:SyncWithWhitelist(); advance(15)
 assert(observer.env.iWRDatabase["Unaffected Player-Forever"] and not observer.env.iWRDatabase[keptId],

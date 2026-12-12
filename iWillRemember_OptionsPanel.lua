@@ -1014,6 +1014,10 @@ function iWR:CreateOptionsPanel()
     cbAuthor, y = CreateSettingsCheckbox(generalContent, L["ShowAuthor"],
         L["DescShowAuthor"], y, "TooltipShowAuthor")
     checkboxRefs.TooltipShowAuthor = cbAuthor
+    local cbFullNote
+    cbFullNote, y = CreateSettingsCheckbox(generalContent, L["ShowFullNoteInTooltips"],
+        L["DescShowFullNoteInTooltips"], y, "TooltipShowFullNote")
+    checkboxRefs.TooltipShowFullNote = cbFullNote
 
     -- Minimap Settings
     y = y - 8
@@ -1188,6 +1192,12 @@ function iWR:CreateOptionsPanel()
     share:SetPoint("LEFT", refresh, "RIGHT", 8, 0)
     share:SetText(L["WhitelistSyncNow"])
     share:SetScript("OnClick", function() iWR:SyncWithWhitelist() end)
+    local review = CreateFrame("Button", nil, syncContent, "UIPanelButtonTemplate")
+    StyleSettingsButton(review)
+    review:SetSize(200, 26)
+    review:SetPoint("LEFT", share, "RIGHT", 8, 0)
+    review:SetText(L["SharedRemovalsTitle"])
+    review:SetScript("OnClick", function() iWR:ProcessRemoveRequestQueue(true) end)
 
     local list = CreateFrame("ScrollFrame", nil, syncContent, "UIPanelScrollFrameTemplate")
     list:SetPoint("TOPLEFT", syncContent, "TOPLEFT", 20, y - 4)
@@ -1205,6 +1215,7 @@ function iWR:CreateOptionsPanel()
 
     function iWR:RefreshSharingPanel()
         rulesetText:SetText(L["WhitelistRuleset"] .. self:GetSharingRulesetLabel())
+        review:SetEnabled(iWRSettings.DataSharing ~= false and next(self.Queues.RemoveRequests) ~= nil)
         local contacts = iWRSettings.SyncList or {}
         empty:SetShown(#contacts == 0)
         for index, contact in ipairs(contacts) do

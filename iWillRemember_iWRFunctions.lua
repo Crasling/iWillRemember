@@ -106,21 +106,30 @@ function iWR:GetPlayerDatabaseKey(name, realm)
 end
 
 function iWR:GetUnitPlayerIdentity(unit)
-    if issecretvalue and issecretvalue(unit) then return nil end
+    if self:IsSharingSecret(unit) or type(unit) ~= "string" then return nil end
     local name, secondName = UnitName(unit)
-    if (issecretvalue and (issecretvalue(name) or issecretvalue(secondName))) or type(name) ~= "string" then return nil end
-    name, secondName = self:ResolvePlayerIdentity(name, secondName)
-    if name == "" then return nil end
-    if self:IsForeverClient() and not name:find(" ", 1, true) and type(GetUnitName) == "function" then
-        local ok, fullName = pcall(GetUnitName, unit, true)
-        if ok and not (issecretvalue and issecretvalue(fullName)) and type(fullName) == "string" then
-            fullName = TrimPlayerName(fullName):gsub("%s*%(%*%)$", ""):gsub("%-Forever$", "")
-            fullName = self:ResolvePlayerIdentity(fullName)
-            -- Accept a surname only when the full name agrees with UnitName.
-            if fullName:match("^(%S+) %S") == name then name = fullName end
-        end
+    if self:IsSharingSecret(name) or type(name) ~= "string" then return end
+    local surnameRestricted = self:IsSharingSecret(secondName)
+    if not self:IsForeverClient() then
+        if surnameRestricted then return end
+        name, secondName = self:ResolvePlayerIdentity(name, secondName)
+        if name ~= "" then return name, secondName end
+        return
     end
-    return name, secondName
+
+    if surnameRestricted then secondName = nil end
+    name = TrimPlayerName(name):gsub("%s*%(%*%)$", ""):gsub("%-Forever$", "")
+    name = self:ResolvePlayerIdentity(name, secondName)
+    if name == "" then return end
+    if not name:find(" ", 1, true) then
+        local fullName = self:SharingCall(GetUnitName, unit, true)
+        fullName = TrimPlayerName(fullName):gsub("%s*%(%*%)$", ""):gsub("%-Forever$", "")
+        fullName = self:ResolvePlayerIdentity(fullName)
+        if fullName:match("^(%S+) %S") == name then return fullName, "Forever" end
+        -- A first name alone cannot identify a player when their surname is hidden.
+        if surnameRestricted then return end
+    end
+    return name, "Forever"
 end
 
 function iWR:ResolveNoteIdentity(enteredName)
@@ -143,6 +152,13 @@ function iWR:ResolveNoteIdentity(enteredName)
         databaseKey, name, realm = self:GetPlayerDatabaseKey(targetName, targetRealm)
     end
     return databaseKey, name, realm, targetKey ~= nil and databaseKey == targetKey
+end
+
+function iWR:MatchesNoteMetadata(identity, databaseKey)
+    if self:IsSharingSecret(identity) or type(identity) ~= "table" or not databaseKey then return false end
+    local key = identity.key
+    if self:IsSharingSecret(key) then return false end
+    return (key or self:ResolveNoteIdentity(identity.name)) == databaseKey
 end
 
 function iWR:NormalizePlayerDatabaseKey(databaseKey, data)
@@ -731,7 +747,7 @@ function iWR:AddNoteToGameTooltip(self, ...)
         GameTooltip:AddLine(L["NoteToolTip"] .. icon .. iWR.Colors[typeIndex] .. " " .. typeText .. "|r " .. icon)
     end
 
-    iWR:AddNotePreviewToTooltip(self, note, iWR.Colors[typeIndex], L["DetailNote"] .. " ")
+    iWR:AddNoteToTooltip(self, note, iWR.Colors[typeIndex], L["DetailNote"] .. " ")
 
     if author and date and iWRSettings.TooltipShowAuthor then
         GameTooltip:AddLine(iWR.Colors.Default .. L["DetailAuthor"] .. " " .. iWR.Colors[typeIndex] .. author .. iWR.Colors.Default .. " (" .. date .. ")")
@@ -1246,10 +1262,13 @@ end
 -- ╭────────────────────────────────────────╮
 -- │      Function: Add new line if long    │
 -- ╰────────────────────────────────────────╯
-function iWR:GetNotePreview(note, maxLength)
+function iWR:GetPlainNoteText(note)
     if self:IsSharingSecret(note) or type(note) ~= "string" then return "" end
-    local text = StripColorCodes(note):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", "")
-    text = text:gsub("%s+", " "):match("^%s*(.-)%s*$")
+    return (StripColorCodes(note):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""))
+end
+
+function iWR:GetNotePreview(note, maxLength)
+    local text = self:GetPlainNoteText(note):gsub("%s+", " "):match("^%s*(.-)%s*$")
     local count, cutoff = 0, 1
     for position in text:gmatch("()[^\128-\191]") do
         count = count + 1
@@ -1259,25 +1278,41 @@ function iWR:GetNotePreview(note, maxLength)
     return text
 end
 
-function iWR:AddNotePreviewToTooltip(tooltip, note, color, prefix)
+function iWR:AddNoteToTooltip(tooltip, note, color, prefix)
     local lineLength = self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH
-    local text = self:GetNotePreview(note, lineLength * 2 - 5)
+    local text
+    if iWRSettings and iWRSettings.TooltipShowFullNote then
+        text = self:GetPlainNoteText(note):gsub("\r\n", "\n"):gsub("\r", "\n"):match("^%s*(.-)%s*$")
+    else
+        text = self:GetNotePreview(note, lineLength * 2 - 5)
+    end
     if text == "" then return end
 
-    local count, split = 0, #text + 1
-    for position in text:gmatch("()[^\128-\191]") do
-        count = count + 1
-        if count > lineLength then split = position; break end
-    end
-    local first = text:sub(1, split - 1)
-    if split <= #text then
-        local space = first:match(".*() ")
-        if space and #first - space < 5 then split, first = space + 1, first:sub(1, space - 1) end
-    end
-    local second = text:sub(split):gsub("^%s+", "")
     color = color or self.Colors.Default or ""
-    tooltip:AddLine((prefix or "") .. color .. first:gsub("|", "||") .. "|r", 1, 0.82, 0)
-    if second ~= "" then tooltip:AddLine(color .. second:gsub("|", "||") .. "|r", 1, 0.82, 0) end
+    prefix = prefix or ""
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+        local remaining = line
+        repeat
+            local count, split = 0, #remaining + 1
+            for position in remaining:gmatch("()[^\128-\191]") do
+                count = count + 1
+                if count > lineLength then
+                    split = position
+                    break
+                end
+            end
+            local part = remaining:sub(1, split - 1)
+            if split <= #remaining then
+                local space = part:match(".*() ")
+                if space and space > 1 and #part - space < 5 then
+                    split, part = space + 1, part:sub(1, space - 1)
+                end
+            end
+            tooltip:AddLine(prefix .. color .. (part ~= "" and part:gsub("|", "||") or " ") .. "|r", 1, 0.82, 0)
+            remaining = remaining:sub(split):gsub("^%s+", "")
+            prefix = ""
+        until remaining == ""
+    end
 end
 
 -- ╭──────────────────────────────────────────────╮
@@ -1332,12 +1367,17 @@ function iWR:SetTargetingFrame()
         iWR.modifiedTargetTexture = false
     end
     -- Only proceed for players
-    if not iWR:SharingCall(UnitExists, "target") or not iWR:SharingCall(UnitIsPlayer, "target") then return end
+    if not iWR:SharingCall(UnitIsPlayer, "target") then return end
 
     local databaseKey, targetName, targetRealm = iWR:GetPlayerDatabaseKey(iWR:GetUnitPlayerIdentity("target"))
     if not databaseKey then return end
 
-    local typingName = iWRNameInput and iWRNameInput:HasFocus()
+    local typingName = false
+    if iWRNameInput and iWRNameInput:HasFocus() then
+        local text = iWRNameInput:GetText()
+        typingName = iWR:IsSharingSecret(text)
+            or (type(text) == "string" and text ~= "" and text ~= L["DefaultNameInput"])
+    end
 
     -- Reset note input if Discord link is set (guard for panel not yet created)
     if not typingName and iWRNoteInput and iWRNoteInput:GetText() == L["DiscordLink"] then
@@ -1513,7 +1553,7 @@ local function ShowChatIconTooltip(self, link)
     local displayName = StripColorCodes(data[4] or databaseKey)
     GameTooltip:SetText(string.format(L["ChatIconTooltipTitle"], typeName or "iWR"), 1, 0.59, 0.09)
     GameTooltip:AddLine(string.format(L["ChatIconTooltipPlayer"], displayName), 1, 1, 1)
-    iWR:AddNotePreviewToTooltip(GameTooltip, data[1])
+    iWR:AddNoteToTooltip(GameTooltip, data[1])
     if iWRSettings.TooltipShowAuthor and data[6] and data[6] ~= "" then
         local author = StripColorCodes(data[6])
         local savedDate = data[5] and data[5] ~= "" and (" (" .. data[5] .. ")") or ""
@@ -2200,10 +2240,9 @@ end
 -- ╭────────────────────────────╮
 -- │      Open Menu Window      │
 -- ╰────────────────────────────╯
-function iWR:MenuOpen(menuName, classToken, raceToken, initialNote)
+function iWR:MenuOpen(menuName, classToken, raceToken, initialNote, factionToken)
     if not iWR.State.InCombat then
-        local issv = _G.issecretvalue
-        if issv and issv(menuName) then menuName = nil end
+        if self:IsSharingSecret(menuName) or type(menuName) ~= "string" or menuName == "" then menuName = nil end
         local draft = self.AddonMenuNoteDraft
         if draft and (not menuName or self:IsSamePlayerName(menuName, draft.name)) then
             self.AddonMenuNoteDraft = nil
@@ -2211,7 +2250,7 @@ function iWR:MenuOpen(menuName, classToken, raceToken, initialNote)
             return
         end
         iWRPanel:Show()
-        local lookupName, lookupRealm
+        local databaseKey, name, realm, targetMatches
         local noteText = self:VerifyInputNote(initialNote) and initialNote or L["DefaultNoteInput"]
 
         -- Preserve identity details supplied by places such as the group log.
@@ -2219,67 +2258,41 @@ function iWR:MenuOpen(menuName, classToken, raceToken, initialNote)
         -- retain the race/class icons after the note is saved.
         iWR.PendingNoteIdentity = nil
 
-        local rawTargetName = UnitName("target")
-        local targetName = iWR:GetUnitPlayerIdentity("target")
-        local targetIsSecret = issv and targetName and issv(targetName)
-        local namesMatch = false
-        if menuName and not targetIsSecret then
-            if rawTargetName and iWR:IsSamePlayerName(menuName, rawTargetName) then
-                menuName = targetName
-            end
-            namesMatch = iWR:IsSamePlayerName(menuName, targetName)
+        if menuName and menuName ~= L["DefaultNameInput"] then
+            databaseKey, name, realm, targetMatches = self:ResolveNoteIdentity(menuName)
+        elseif not menuName and self:SharingCall(UnitIsPlayer, "target") then
+            databaseKey, name, realm = self:GetPlayerDatabaseKey(self:GetUnitPlayerIdentity("target"))
+            targetMatches = databaseKey ~= nil
         end
-
-        if menuName and menuName ~= "" and not namesMatch then
-            local pendingName = StripColorCodes(menuName)
-            if not iWR:IsForeverClient() then
-                pendingName = strsplit("-", pendingName)
-            end
+        if targetMatches then
+            local _, targetClass = self:SharingCall(UnitClass, "target")
+            local _, targetRace = self:SharingCall(UnitRace, "target")
+            classToken = targetClass or classToken
+            raceToken = targetRace or raceToken
+            factionToken = self:SharingCall(UnitFactionGroup, "target") or factionToken
+        end
+        if databaseKey then
             iWR.PendingNoteIdentity = {
-                name = pendingName,
+                key = databaseKey,
                 class = classToken,
                 race = raceToken,
+                faction = factionToken,
             }
-            if classToken then
-                iWRNameInput:SetText(iWR:ColorizePlayerNameByClass(menuName, classToken))
-            else
-                iWRNameInput:SetText(menuName)
+            local showRealm = not self:IsForeverClient() and realm ~= self.CurrentRealm
+            local inputName = showRealm and databaseKey or name
+            if not self:IsSharingSecret(classToken) and type(classToken) == "string" then
+                inputName = self:ColorizePlayerNameByClass(inputName, classToken)
             end
-            -- Determine database key for slider lookup (strip color codes for clean lookup)
-            local cleanName = StripColorCodes(menuName)
-            lookupName, lookupRealm = iWR:ResolvePlayerIdentity(cleanName)
+            iWRNameInput:SetText(inputName)
         else
             iWRNameInput:SetText(L["DefaultNameInput"])
-            if UnitExists("target") and UnitIsPlayer("target") then
-                local playerName, playerSecondName = UnitName("target")
-                local nameIsSecret = issv and playerName and issv(playerName)
-                if not nameIsSecret then
-                    playerName = iWR:ResolvePlayerIdentity(playerName, playerSecondName)
-                    local _, class = UnitClass("target")
-                    if class then
-                        iWRNameInput:SetText(iWR:ColorizePlayerNameByClass(playerName, class))
-                    else
-                        iWRNameInput:SetText(playerName)
-                    end
-                    lookupName = playerName
-                    local targetRealm = "Forever"
-                    local realmIsSecret = issv and targetRealm and issv(targetRealm)
-                    if not realmIsSecret then
-                        lookupRealm = (targetRealm and targetRealm ~= "") and targetRealm or iWR.CurrentRealm
-                    else
-                        lookupRealm = iWR.CurrentRealm
-                    end
-                end
-            end
         end
 
         -- Set slider to existing note's type value, or 0 if no note exists
         local sliderValue = 0
         local isPersonal = false
-        if lookupName then
-            local capName, capRealm = iWR:FormatNameAndRealm(lookupName, lookupRealm or iWR.CurrentRealm)
-            local dbKey = capName .. "-" .. capRealm
-            local data = iWRDatabase[dbKey]
+        if databaseKey then
+            local data = iWRDatabase[databaseKey]
             if data and data[2] and data[2] ~= 0 then
                 sliderValue = data[2]
                 if self:VerifyInputNote(data[1]) then noteText = data[1] end
@@ -2303,6 +2316,7 @@ end
 -- ╰─────────────────────────────╯
 function iWR:MenuClose()
     self.PendingCombatNoteDraft = nil
+    self.PendingNoteIdentity = nil
     iWRNameInput:SetText(L["DefaultNameInput"])
     iWRNoteInput:SetText(L["DefaultNoteInput"])
     if iWR.SetPersonalCheckbox then iWR:SetPersonalCheckbox(false) end
@@ -2379,7 +2393,7 @@ function iWR:GetLastWrittenNote(entry)
     end
 end
 
-function iWR:AddNewNote(Name, Note, Type, personal)
+function iWR:AddNewNote(Name, Note, Type, personal, identity)
     iWRNameInput:ClearFocus()
     iWRNoteInput:ClearFocus()
     if self:IsSharingSecret(Name) or self:IsSharingSecret(Note) or self:IsSharingSecret(Type)
@@ -2395,7 +2409,7 @@ function iWR:AddNewNote(Name, Note, Type, personal)
     end
 
     local function save(text, personalFlag)
-        if self:CreateNote(Name, text, Type, personalFlag) == false then return false end
+        if self:CreateNote(Name, text, Type, personalFlag, identity) == false then return false end
         self:PopulateDatabase()
         return true
     end
@@ -2515,6 +2529,7 @@ end
 function iWR:TombstoneEntireEntry(databaseKey, entry)
     if not entry then return end
     iWRSettings.DeletedEntries = iWRSettings.DeletedEntries or {}
+    if iWRMemory and iWRMemory.KeptSharedRemovals then iWRMemory.KeptSharedRemovals[databaseKey] = nil end
 
     local deletedAt = iWR:GetCurrentTimeByHours()
     local timestamps = {}
@@ -2768,7 +2783,7 @@ end
 -- ╭─────────────────────────────────╮
 -- │      Function: Create Note      │
 -- ╰─────────────────────────────────╯
-function iWR:CreateNote(Name, Note, Type, personal)
+function iWR:CreateNote(Name, Note, Type, personal, identity)
     if self:IsSharingSecret(Name) or self:IsSharingSecret(Note) or self:IsSharingSecret(Type)
         or self:IsSharingSecret(personal) then
         print(L["RestrictedNoteInput"])
@@ -2811,20 +2826,7 @@ function iWR:CreateNote(Name, Note, Type, personal)
         iWR:DebugMsg("Cleared tombstones for " .. databaseKey .. " (user created new note).", 3)
     end
 
-    -- Determine display name with color
-    local dbName = ""
-    local noClass = false
     local colorCode = string.match(Name, "|c%x%x%x%x%x%x%x%x")
-    if colorCode then
-        dbName = colorCode .. capitalizedName
-    else
-        if targetClass and iWR.Colors.Classes[targetClass] then
-            dbName = iWR.Colors.Classes[targetClass] .. capitalizedName
-        else
-            dbName = iWR.Colors.Gray .. capitalizedName
-            noClass = true
-        end
-    end
 
     -- Note author
     local _, playerClass = self:SharingCall(UnitClass, "player")
@@ -2836,21 +2838,21 @@ function iWR:CreateNote(Name, Note, Type, personal)
         playerUpdate = true
     end
 
-    -- Capture faction from target (if target matches this note)
     local function readableText(value)
-        return not self:IsSharingSecret(value) and type(value) == "string" and value or nil
+        return not self:IsSharingSecret(value) and type(value) == "string"
+            and value ~= "" and value ~= "UNKNOWN" and value or nil
     end
     local noteFaction = readableText(existingData[8]) or ""
     local noteClass = readableText(existingData[12]) or ""
     local noteRace = readableText(existingData[13]) or ""
-    local pendingIdentity = iWR.PendingNoteIdentity
-    if not self:IsSharingSecret(pendingIdentity) and type(pendingIdentity) == "table"
-        and iWR:IsSamePlayerName(pendingIdentity.name, capitalizedName) then
-        noteClass = readableText(pendingIdentity.class) or noteClass
-        noteRace = readableText(pendingIdentity.race) or noteRace
-        noteFaction = readableText(pendingIdentity.faction) or noteFaction
+    local function useMetadata(metadata)
+        if not self:MatchesNoteMetadata(metadata, databaseKey) then return end
+        noteClass = readableText(metadata.class) or noteClass
+        noteRace = readableText(metadata.race) or noteRace
+        noteFaction = readableText(metadata.faction) or noteFaction
     end
-    local noFaction = true
+    useMetadata(self.PendingNoteIdentity)
+    useMetadata(identity)
     if targetMatches then
         local _, targetRace = self:SharingCall(UnitRace, "target")
         noteFaction = readableText(self:SharingCall(UnitFactionGroup, "target")) or noteFaction
@@ -2866,7 +2868,8 @@ function iWR:CreateNote(Name, Note, Type, personal)
             end
         end
     end
-    if noteFaction ~= "" then noFaction = false end
+    local nameColor = colorCode or (iWR.Colors.Classes and iWR.Colors.Classes[noteClass])
+    local dbName = (nameColor or iWR.Colors.Gray) .. capitalizedName
 
     -- Determine personal flag (preserve existing if not explicitly set)
     local personalFlag = personal
@@ -2934,8 +2937,8 @@ function iWR:CreateNote(Name, Note, Type, personal)
         updateMessage = L["CharNoteCreated"]
     end
     local missingInfo = ""
-    if noClass then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteClassMissing"] end
-    if noFaction then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteFactionMissing"] end
+    if not nameColor then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteClassMissing"] end
+    if noteFaction == "" then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteFactionMissing"] end
     if capitalizedRealm ~= iWR.CurrentRealm then
         print(L["CharNoteStart"] .. dbName .. iWR.Colors.Reset .. "-" .. capitalizedRealm .. updateMessage .. missingInfo)
     else
@@ -2944,6 +2947,11 @@ function iWR:CreateNote(Name, Note, Type, personal)
 end
 
 function iWR:ModifyMenuForContext(menuType)
+    local portraitMenu = menuType == "MENU_UNIT_PLAYER" or menuType == "MENU_UNIT_ENEMY_PLAYER"
+        or menuType == "MENU_UNIT_PARTY" or menuType == "MENU_UNIT_RAID_PLAYER"
+    local function readableString(value)
+        if not iWR:IsSharingSecret(value) and type(value) == "string" and value ~= "" then return value end
+    end
     Menu.ModifyMenu(menuType, function(ownerRegion, rootDescription, contextData)
         -- Exit early if the LFG browser is open
         if LFGBrowseFrame and LFGBrowseFrame:IsVisible() and menuType == "MENU_UNIT_FRIEND" then
@@ -2951,20 +2959,21 @@ function iWR:ModifyMenuForContext(menuType)
             return
         end
 
-        -- Extract player details
-        local playerName = contextData and contextData.name
-        local playerRealm = contextData and contextData.realm
-        local playerClass = nil
+        if iWR:IsSharingSecret(contextData) or type(contextData) ~= "table" then contextData = nil end
+        if iWR:IsSharingSecret(ownerRegion) then ownerRegion = nil end
+        local playerName = contextData and readableString(contextData.name)
+        local playerRealm = contextData and readableString(contextData.realm)
+        local realmRestricted = contextData and iWR:IsSharingSecret(contextData.realm)
+        local playerClass, playerRace, playerFaction
         local usingGuildRosterIdentity = false
 
         -- The modern Communities guild window supplies the complete member
         -- record here for both its compact chat list and expanded roster.
         local clubMemberInfo = contextData and contextData.clubMemberInfo
-        if clubMemberInfo then
-            playerName = clubMemberInfo.name or playerName
+        if not iWR:IsSharingSecret(clubMemberInfo) and type(clubMemberInfo) == "table" then
+            playerName = readableString(clubMemberInfo.name) or playerName
             local classID = clubMemberInfo.classID
-            local valueIsSecret = _G.issecretvalue
-            if classID and not (valueIsSecret and valueIsSecret(classID))
+            if not iWR:IsSharingSecret(classID) and type(classID) == "number"
                 and C_CreatureInfo and C_CreatureInfo.GetClassInfo then
                 local classInfo = C_CreatureInfo.GetClassInfo(classID)
                 playerClass = classInfo and classInfo.classFile or nil
@@ -2982,24 +2991,14 @@ function iWR:ModifyMenuForContext(menuType)
             iWR.PendingGuildRosterMenu = nil
         end
 
-        -- Retail 12.0+: contextData values can be secret strings — skip iWR menu entry
-        local issv = _G.issecretvalue
-        if issv and not usingGuildRosterIdentity then
-            if (playerName and issv(playerName)) or (playerRealm and issv(playerRealm)) then
-                return
-            end
-            if contextData and contextData.fullName and issv(contextData.fullName) then
-                return
-            end
-        end
-
         -- Forever's fullName contains both character-name parts (often First-Last).
-        if not usingGuildRosterIdentity and contextData and contextData.fullName then
+        local contextName = not usingGuildRosterIdentity and contextData and readableString(contextData.fullName)
+        if contextName then
             if iWR:IsForeverClient() then
-                playerName = contextData.fullName
+                playerName = contextName
                 playerRealm = nil
             elseif not playerRealm then
-                local extractedName, extractedRealm = strmatch(contextData.fullName, "([^%-]+)%-(.+)")
+                local extractedName, extractedRealm = contextName:match("^([^-]+)%-(.+)$")
                 if extractedName and extractedRealm then
                     playerName = extractedName
                     playerRealm = extractedRealm
@@ -3007,58 +3006,62 @@ function iWR:ModifyMenuForContext(menuType)
             end
         end
 
-        -- Forever's party menu context may expose only the first name. Prefer
-        -- the underlying unit token, whose UnitName value contains the complete
-        -- first-and-last character name. Fall back to matching the menu GUID
-        -- against the current group when Blizzard omits the token.
+        -- The menu's display names may be restricted even when the unit name is readable.
         local unitToken
         if not usingGuildRosterIdentity then
-            unitToken = contextData and (contextData.unit or contextData.unitToken)
-            unitToken = unitToken or (ownerRegion and (ownerRegion.unit or ownerRegion.unitToken))
+            unitToken = contextData and (readableString(contextData.unit) or readableString(contextData.unitToken))
+            unitToken = unitToken or (ownerRegion and (readableString(ownerRegion.unit) or readableString(ownerRegion.unitToken)))
             if not unitToken and ownerRegion and ownerRegion.GetAttribute then
-                local ok, value = pcall(ownerRegion.GetAttribute, ownerRegion, "unit")
-                if ok then unitToken = value end
+                unitToken = readableString(iWR:SharingCall(ownerRegion.GetAttribute, ownerRegion, "unit"))
             end
-            if issv and unitToken and issv(unitToken) then unitToken = nil end
+            if not unitToken and contextData and not iWR:IsSharingSecret(contextData.fromTargetFrame)
+                and contextData.fromTargetFrame == true then unitToken = "target" end
         end
 
-        local menuGUID = contextData and contextData.guid
-        if not usingGuildRosterIdentity and not unitToken and menuGUID and not (issv and issv(menuGUID)) then
-            local prefix = IsInRaid() and "raid" or "party"
-            local count = IsInRaid() and GetNumGroupMembers() or GetNumSubgroupMembers()
+        local menuGUID = contextData and readableString(contextData.guid)
+        if not usingGuildRosterIdentity and not unitToken and menuGUID then
+            local raid = iWR:SharingCall(IsInRaid)
+            local prefix = raid and "raid" or "party"
+            local count = iWR:SharingCall(raid and GetNumGroupMembers or GetNumSubgroupMembers) or 0
             for index = 1, count do
                 local candidate = prefix .. index
-                local ok, guid = pcall(UnitGUID, candidate)
-                if ok and guid == menuGUID then
+                if iWR:SharingCall(UnitGUID, candidate) == menuGUID then
                     unitToken = candidate
                     break
                 end
             end
         end
 
-        if unitToken and UnitExists(unitToken) then
+        if unitToken then
             local unitName, unitRealm = iWR:GetUnitPlayerIdentity(unitToken)
             if unitName and unitName ~= "" then
                 playerName = unitName
                 playerRealm = unitRealm
+                local _, unitClass = iWR:SharingCall(UnitClass, unitToken)
+                local _, unitRace = iWR:SharingCall(UnitRace, unitToken)
+                playerClass = unitClass or playerClass
+                playerRace = unitRace
+                playerFaction = iWR:SharingCall(UnitFactionGroup, unitToken)
+            elseif portraitMenu and iWR:IsForeverClient() and playerName and not playerName:find("[%s%-]")
+                and (not playerRealm or playerRealm == "Forever") then
+                playerName = nil
             end
         end
 
-        -- Final fallback: Default to the player's own realm
-        playerRealm = playerRealm or (iWR:IsForeverClient() and "Forever" or GetRealmName())
-
-        -- Debug output
-        local _, resolvedName, resolvedRealm = iWR:GetPlayerDatabaseKey(playerName, playerRealm)
-        playerName, playerRealm = resolvedName, resolvedRealm
-        local fullPlayerName = iWR:IsForeverClient() and playerName or (playerRealm and playerName .. "-" .. playerRealm or playerName)
-        iWR:DebugMsg("Right-click menu opened for: [" .. fullPlayerName .. "].", 3)
+        if realmRestricted and not iWR:IsForeverClient() and not usingGuildRosterIdentity and not playerRealm then
+            playerName = nil
+        end
+        local databaseKey, resolvedName, resolvedRealm = iWR:GetPlayerDatabaseKey(playerName, playerRealm)
+        if not databaseKey and not portraitMenu then return end
+        local menuName = resolvedName or L["DefaultNameInput"]
+        if databaseKey and not iWR:IsForeverClient() and resolvedRealm ~= iWR.CurrentRealm then menuName = databaseKey end
+        if databaseKey then iWR:DebugMsg("Right-click menu opened for: [" .. databaseKey .. "].", 3) end
 
         -- Create UI elements
         rootDescription:CreateDivider()
         rootDescription:CreateTitle("iWillRemember")
         rootDescription:CreateButton(L["CreateNote"], function()
-            local fullEntryName = (playerRealm ~= iWR.CurrentRealm and playerRealm ~= "") and fullPlayerName or playerName
-            iWR:MenuOpen(fullEntryName, playerClass)
+            iWR:MenuOpen(menuName, playerClass, playerRace, nil, playerFaction)
             iWR:DatabaseClose()
         end)
     end)

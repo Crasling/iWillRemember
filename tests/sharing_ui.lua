@@ -10,22 +10,32 @@ local widgets = {}
 local function widget(kind, parent)
     local item = { kind = kind, parent = parent, shown = true, width = 480, text = "" }
     local methods = {}
-    function methods:SetText(text) self.text = text; if self.OnTextChanged then self:OnTextChanged() end end
+    function methods:SetText(text, userInput)
+        self.text = text
+        if self.OnTextChanged then self:OnTextChanged(userInput) end
+        if self.multiline then self:UpdateEditBoxSize() end
+    end
     function methods:GetText() return self.text end
     function methods:GetUnboundedStringWidth() return #self.text * 7 end
     function methods:SetSize(width, height) self.width, self.height = width, height end
     function methods:SetWidth(width) self.width = width end
-    function methods:SetHeight(height) self.height = height end
+    function methods:SetHeight(height)
+        if self.multiline then
+            self.manualHeightWrites = (self.manualHeightWrites or 0) + 1
+            return
+        end
+        self.height = height
+    end
     function methods:SetPoint(...) self.point = { ... } end
     function methods:SetAllPoints(target) self.allPointsTarget = target end
+    function methods:SetClipsChildren(value) self.clipsChildren = value end
+    function methods:SetHitRectInsets(...) self.hitRectInsets = { ... } end
     function methods:ClearAllPoints() self.point = nil end
     function methods:GetRegions() end
     function methods:SetBackdropBorderColor(...) self.borderColor = { ... } end
     function methods:GetWidth() return self.width end
     function methods:GetHeight()
-        if self.kind == "ScrollFrame" and self.scrollChild == env.iWRNoteInput and self.scrollChild then
-            return self.parent:GetHeight() - 4
-        end
+        if self.multiline then return self.nativeHeight or 22 end
         return self.height or 86
     end
     function methods:SetMultiLine(value) self.multiline = value end
@@ -33,6 +43,7 @@ local function widget(kind, parent)
     function methods:SetBlinkSpeed(value) self.blinkSpeed = value end
     function methods:SetAltArrowKeyMode(value) self.altArrowKeyMode = value end
     function methods:EnableMouse(value) self.mouseEnabled = value end
+    function methods:EnableMouseWheel(value) self.wheelEnabled = value end
     function methods:RegisterForClicks(click) self.registeredClick = click end
     function methods:GetFont() return "Test Font", 14 end
     function methods:GetSpacing() return 0 end
@@ -44,13 +55,35 @@ local function widget(kind, parent)
         for line in (self.text .. "\n"):gmatch("(.-)\n") do count = count + math.max(1, math.ceil(#line / 28)) end
         return count
     end
+    function methods:UpdateEditBoxSize()
+        local _, fontSize = self:GetFont()
+        local _, _, top, bottom = self:GetTextInsets()
+        local height = self:GetNumLines() * fontSize + top + bottom
+        if height == self.nativeHeight then return end
+        self.nativeHeight = height
+        if self.OnSizeChanged then self:OnSizeChanged(self:GetWidth(), height) end
+    end
     function methods:SetScrollChild(child) self.scrollChild = child end
     function methods:UpdateScrollChildRect()
         if self.OnScrollRangeChanged then self:OnScrollRangeChanged(0, self:GetVerticalScrollRange()) end
     end
     function methods:GetVerticalScrollRange() return math.max(0, self.scrollChild:GetHeight() - self:GetHeight()) end
-    function methods:SetVerticalScroll(value) self.scroll = value end
+    function methods:SetVerticalScroll(value)
+        if self:GetVerticalScroll() == value then return end
+        self.scroll = value
+        if self.OnVerticalScroll then self:OnVerticalScroll(value) end
+    end
     function methods:GetVerticalScroll() return self.scroll or 0 end
+    function methods:SetMinMaxValues(min, max)
+        self.minValue, self.maxValue = min, max
+        self:SetValue(self.value or min)
+    end
+    function methods:SetValue(value)
+        value = math.max(self.minValue, math.min(self.maxValue, value))
+        if self.value == value then return end
+        self.value = value
+        if self.OnValueChanged then self:OnValueChanged(value) end
+    end
     function methods:GetFrameLevel() return 1 end
     function methods:GetParent() return self.parent end
     function methods:SetScript(event, callback) self[event] = callback end
@@ -66,7 +99,10 @@ local function widget(kind, parent)
         if not wasShown and self.OnShow then self:OnShow() end
     end
     function methods:SetChecked(value) self.checked = value end
+    function methods:GetChecked() return self.checked end
     function methods:Disable() self.disabled = true end
+    function methods:SetEnabled(value) self.disabled = not value end
+    function methods:Raise() end
     function methods:IsShown() return self.shown end
     function methods:HasFocus() return self.focused end
     function methods:SetFocus() self.focused = true; if self.OnEditFocusGained then self:OnEditFocusGained() end end
@@ -218,6 +254,85 @@ assert(sharingRefreshes == 2 and backupRefreshes == 2 and statRefreshes == 2,
 assert(env.checkboxRefs.DataSharing.checked == true, "opening Settings also refreshes checkbox state")
 print("PASS: sharing-page controls, Settings reopen, button diagnostics, skipped actions, and Debug Mode gating")
 
+for _, label in ipairs({ "SharedRemovalsTitle", "SharedRemovalsHelp", "SharedRemovalsSelectAll",
+    "SharedRemovalsClearSelection", "SharedRemovalsKeep", "SharedRemovalsRemove" }) do
+    addon.L[label] = env.L[label]
+end
+addon.L.SharedRemovalsSelection = "%d of %d selected"
+addon.L.SharedRemovalsFrom = "Removed by %s"
+addon.StyleSettingsButton, addon.StyleSettingsSurface, addon.StyleSettingsScroll =
+    env.StyleSettingsButton, env.StyleSettingsSurface, env.StyleSettingsScroll
+function addon:CreateiWRStyleFrame(parent, width, height)
+    local frame = widget("Frame", parent)
+    frame:SetSize(width, height)
+    return frame
+end
+for _, method in ipairs({ "GetPlainNoteText", "GetNotePreview" }) do
+    local body = assert(functions:match("(function iWR:" .. method .. "%b().-\nend)"))
+    assert(load(body, method, "t", env))()
+end
+assert(loadfile("iWillRemember_SharedRemovals.lua", "t", env))()
+assert(addon:AddSharingContact("Review Contact"))
+local function queueRemoval(name)
+    local id = name .. "-Forever"
+    local entry = { "Review note", -1, 999999, name }
+    env.iWRDatabase[id] = entry
+    addon.Queues.RemoveRequests[id] = {
+        entry = entry, scope = addon:GetSharingScope(),
+        senders = { [addon:GetSharingPlayerKey("Review Contact")] = "Review Contact" },
+    }
+    return id, entry
+end
+local firstID, firstEntry = queueRemoval("Alpha Reviewed")
+local secondID, secondEntry = queueRemoval("Beta Reviewed")
+addon:RefreshSharingPanel()
+local launchReview
+for _, item in ipairs(widgets) do
+    if item.parent == env.syncContent and item.text == env.L.SharedRemovalsTitle then launchReview = item end
+end
+assert(launchReview and not launchReview.disabled, "the Sync page offers to reopen pending removals")
+launchReview:OnClick()
+local reviewFrame = assert(addon.SharedRemovalReview)
+local reviewButtons = {}
+for _, item in ipairs(widgets) do
+    if item.kind == "Button" and item.parent == reviewFrame then reviewButtons[item.text] = item end
+end
+local selectAll = reviewButtons[addon.L.SharedRemovalsSelectAll]
+local clearSelection = reviewButtons[addon.L.SharedRemovalsClearSelection]
+local keepPersonal = reviewButtons[addon.L.KeepAsPersonal]
+local removeSelected = reviewButtons[addon.L.SharedRemovalsRemove]
+assert(reviewFrame:IsShown() and keepPersonal.disabled and removeSelected.disabled,
+    "nothing can be applied before the user selects rows")
+selectAll:OnClick()
+assert(not keepPersonal.disabled and not removeSelected.disabled, "Select all activates the batch choices")
+clearSelection:OnClick()
+assert(keepPersonal.disabled and removeSelected.disabled, "clearing selection disables the choices again")
+selectAll:OnClick()
+local lateID, lateEntry = queueRemoval("Gamma Reviewed")
+addon:ProcessRemoveRequestQueue(true)
+keepPersonal:OnClick()
+assert(firstEntry[9] and secondEntry[9] and not lateEntry[9] and not addon.Queues.RemoveRequests[firstID]
+    and not addon.Queues.RemoveRequests[secondID] and addon.Queues.RemoveRequests[lateID],
+    "a batch applies to the selected rows without including a request that arrived later")
+reviewButtons["×"]:OnClick()
+assert(not reviewFrame:IsShown() and addon.Queues.RemoveRequests[lateID],
+    "closing the review leaves unanswered requests pending")
+launchReview:OnClick()
+assert(reviewFrame:IsShown(), "the Sync button reopens the same review")
+local lastCheck
+for _, item in ipairs(widgets) do
+    if item.kind == "CheckButton" and item.parent and item.parent.item and item.parent.item.id == lateID then
+        lastCheck = item
+    end
+end
+assert(lastCheck and not lastCheck:GetChecked(), "rows reopen without a previous selection")
+lastCheck:SetChecked(true)
+lastCheck:OnClick()
+removeSelected:OnClick()
+assert(not reviewFrame:IsShown() and not env.iWRDatabase[lateID] and launchReview.disabled,
+    "an individually selected note can be removed and the empty review closes")
+print("PASS: shared removal list, Select all, late arrivals, individual selection, and reopening from Sync")
+
 local charactersStart = assert(source:find("    -- My Characters (for Mine/Friends filter)", 1, true))
 local charactersEnd = assert(source:find('    generalContainer:HookScript("OnShow", UpdateMyCharsDisplay)', charactersStart, true))
 charactersEnd = assert(source:find("\n", charactersEnd, true))
@@ -284,6 +399,7 @@ addon.Colors.iWR = addon.Colors.iWR or "|cffff9716"
 addon.Icons = { Database = "Test database icon" }
 env.iWRPanel, env.iWRNameInput = widget("Frame"), widget("EditBox")
 env.menuContent, env.noteTitle, env.ADVANCED_MENU_HEIGHT, env.L = env.iWRPanel, widget("FontString"), 335, addon.L
+env.iWRPanel:SetHeight(env.ADVANCED_MENU_HEIGHT)
 addon.StyleSettingsSurface, addon.StyleSettingsScroll = env.StyleSettingsSurface, env.StyleSettingsScroll
 function addon.StyleSettingsSurface(frame) frame:SetBackdropBorderColor(0.32, 0.25, 0.14, 1) end
 local noteEditorStart = assert(editorSource:find("local NOTE_FIELD_MIN_HEIGHT =", 1, true))
@@ -308,7 +424,7 @@ env.simpleContainer:SetHeight(130)
 env.BuildSimpleMenu, env.UpdateSimpleHighlight = function() end, function() end
 addon.StyleSettingsButton = env.StyleSettingsButton
 env.UIParent, env.playerNameTitle = widget("Frame"), widget("FontString")
-env.IWR_RACE_ICONS, env.IWR_RACE_FACTIONS, env.CLASS_ICON_TCOORDS = {}, {}, {}
+env.IWR_RACE_ICONS, env.IWR_RACE_FACTIONS, env.CLASS_ICON_TCOORDS = {}, { TAUREN = "Horde" }, {}
 env.GetStoredClassToken = function() end
 local restrictedTarget = {}
 local originalSecretCheck = env.issecretvalue
@@ -316,18 +432,21 @@ env.issecretvalue = function(value) return rawequal(value, restrictedTarget) or 
 env.UnitExists = function() return restrictedTarget end
 env.UnitIsPlayer = function() error("the target is restricted") end
 env.iWRMemory.GroupLog = {
-    { name = "Matched Player", realm = "Forever", zone = "Wailing Caverns" },
-    { name = "Matchbox Druid", realm = "Forever" },
+    { name = "Matched Player", realm = "Forever", zone = "Wailing Caverns", class = "MAGE", race = "Gnome", faction = "Alliance" },
+    { name = "Matchbox Druid", realm = "Forever", class = "DRUID", race = "Tauren" },
 }
-local modeToggle, titleBar, titleText, closeButton, helpButton, databaseButton =
+local saveButtonStart = assert(editorSource:find("local saveNoteButton = CreateFrame", noteEditorEnd, true))
+local saveButtonEnd = assert(editorSource:find("local simpleContainer = CreateFrame", saveButtonStart, true))
+local modeToggle, titleBar, titleText, closeButton, helpButton, databaseButton, noteSaveButton =
     assert(load(editorSource:sub(titleBarStart, titleBarEnd - 1)
     .. editorSource:sub(sharedInputStart, sharedInputEnd - 1)
     .. editorSource:sub(nameInputStart, nameInputEnd - 1)
     .. editorSource:sub(noteEditorStart, noteEditorEnd - 1)
     .. editorSource:sub(titleHelpStart, titleHelpEnd - 1)
     .. editorSource:sub(titleDatabaseStart, menuModeStart - 1)
+    .. editorSource:sub(saveButtonStart, saveButtonEnd - 1)
     .. editorSource:sub(menuModeStart, menuModeEnd - 1)
-    .. "\nreturn menuModeToggle, titleBar, titleText, closeButton, helpIcon, openDatabaseButton", "note editor inputs", "t", env))()
+    .. "\nreturn menuModeToggle, titleBar, titleText, closeButton, helpIcon, openDatabaseButton, saveNoteButton", "note editor inputs", "t", env))()
 for _, button in ipairs({ closeButton, helpButton, databaseButton }) do
     assert(button.parent == titleBar and button:GetWidth() == 24 and button:GetHeight() == 24
         and button.point[1] == "RIGHT" and button.point[5] == 0,
@@ -337,8 +456,10 @@ assert(closeButton.point[2] == titleBar and helpButton.point[2] == closeButton a
 assert(titleText.point[1] == "RIGHT" and titleText.point[2] == databaseButton and titleText.point[4] < 0,
     "the title ends before the toolbar buttons")
 local noteBox = env.iWRNoteInput
-local noteScroll = noteBox:GetParent()
-local noteField = noteScroll:GetParent()
+local noteViewport = noteBox:GetParent()
+local noteField = noteViewport:GetParent()
+local scrollbar = noteViewport.ScrollBar
+local function noteOffset() return noteBox.point[5] end
 local nameBox, nameField, caret, nameCaret = env.iWRNameInput
 assert(modeToggle.point[1] == "BOTTOMRIGHT" and modeToggle.point[2] == nameBox.point[2]
     and modeToggle.point[3] == "TOPRIGHT" and modeToggle.point[5] == 6,
@@ -395,6 +516,16 @@ ClickPhase("Up")
 env.C_Timer.After = originalAfter
 assert(nameBox:GetText() == "Matchbox Druid" and not nameBox.iWRAutocomplete:IsShown() and not nameCaret:IsShown(),
     "pressing a suggestion fills the name even if the field loses focus before the mouse is released")
+local savedEditorIdentity
+function addon:AddNewNote(_, _, _, _, identity) savedEditorIdentity = identity end
+env.currentSliderValue = 6
+noteSaveButton:OnClick()
+assert(savedEditorIdentity.key == "Matchbox Druid-Forever" and savedEditorIdentity.race == "Tauren"
+    and savedEditorIdentity.faction == "Horde", "saving keeps the selected name's race and inferred faction")
+nameBox:SetText("Matched Player")
+noteSaveButton:OnClick()
+assert(savedEditorIdentity.key == "Matched Player-Forever" and savedEditorIdentity.race == "Gnome"
+    and savedEditorIdentity.faction == "Alliance", "a typed name saves the editor's visible Group Log identity")
 local originalUnitName, originalGroupCount = env.UnitName, env.GetNumSubgroupMembers
 env.GetNumSubgroupMembers = function() return 2 end
 env.UnitName = function(unit)
@@ -402,6 +533,9 @@ env.UnitName = function(unit)
     if unit == "party2" then return restrictedTarget end
     return originalUnitName(unit)
 end
+env.UnitClass = function() return "Paladin", "PALADIN" end
+env.UnitRace = function() return "Human", "Human" end
+env.UnitFactionGroup = function() return "Alliance" end
 env.iWRMemory.GroupLog = {}
 nameBox:SetFocus()
 nameBox.text = "Current"
@@ -415,11 +549,14 @@ nameBox:OnTextChanged(true)
 nameBox:OnEnterPressed()
 assert(nameBox:GetText() == "Current Paladin" and not nameBox.iWRAutocomplete:IsShown(),
     "selecting a current party member fills the full name and closes the dropdown")
+noteSaveButton:OnClick()
+assert(savedEditorIdentity.key == "Current Paladin-Forever" and savedEditorIdentity.race == "Human"
+    and savedEditorIdentity.faction == "Alliance", "party selection carries identity even with Group Log empty")
 env.UnitName, env.GetNumSubgroupMembers = originalUnitName, originalGroupCount
 assert(noteBox.multiline and noteBox.maxBytes == 1024, "the real editor uses the shared note limit")
 assert(noteBox.mouseEnabled and noteBox.blinkSpeed == 0.6 and noteBox.altArrowKeyMode == false,
     "the editor enables the native blinking caret and allows arrow-key navigation")
-assert(noteField:GetHeight() == 26 and env.iWRPanel:GetHeight() == 335 and not noteScroll.ScrollBar:IsShown(),
+assert(noteField:GetHeight() == 26 and env.iWRPanel:GetHeight() == 335 and not scrollbar:IsShown(),
     "the empty editor starts at one line without a scrollbar")
 noteBox:SetText(string.rep("a", 29))
 assert(noteField:GetHeight() == 40 and env.iWRPanel:GetHeight() == 349, "a wrapped line grows the field and the panel")
@@ -433,27 +570,65 @@ noteBox:SetText("First line\nSecond line\nThird line")
 assert(noteField:GetHeight() == 54, "manual line breaks expand the field too")
 local draftText = string.rep("Unfinished note.\n", 36)
 noteBox:SetText(draftText)
-assert(noteField:GetHeight() == 90 and noteScroll.ScrollBar:IsShown(), "long notes scroll at the height limit")
+assert(noteField:GetHeight() == 90 and scrollbar:IsShown(), "long notes scroll at the height limit")
+assert(not noteBox.manualHeightWrites and noteViewport.kind == "Frame" and noteViewport.clipsChildren
+    and noteBox.point[2] == noteViewport, "the native edit box moves inside a clipped viewport")
 noteBox:OnCursorChanged(0, 0, 1, 14)
 noteBox.cursorPosition = 40
 noteBox:OnCursorChanged(0, -180, 1, 14)
-assert(noteScroll:GetVerticalScroll() == 0, "an unfocused field keeps the top of a prefilled note visible")
+assert(noteOffset() == 0, "an unfocused field keeps the top of a prefilled note visible")
+local range = noteBox:GetHeight() - (noteField:GetHeight() - 4)
+assert(scrollbar.mouseEnabled and noteBox.wheelEnabled and scrollbar.maxValue == range,
+    "the note field accepts wheel input and the thumb can move over the whole note")
+noteBox:OnMouseWheel(-1)
+assert(noteOffset() == 30 and scrollbar.value == 30, "the mouse wheel moves the note and thumb together")
+assert(noteBox.hitRectInsets[3] == 30 and noteBox.hitRectInsets[4] == range - 30,
+    "off-screen text cannot pick up clicks outside the note field")
+scrollbar:SetValue(range)
+assert(noteOffset() == range, "dragging the thumb can reach the last line")
+scrollbar:OnMouseWheel(1)
+assert(noteOffset() == range - 30, "the wheel works over the scrollbar too")
 noteBox:SetFocus()
 assert(noteField.borderColor[1] == 1 and caret:IsShown(), "focus lights the border and shows the caret")
 caretTime = caretTimer.interval
 caretTimer.callback()
 assert(not caret:IsShown() and noteField.borderColor[1] == 1, "the caret blinks while the border stays lit")
+noteBox:OnMouseDown("LeftButton")
 noteBox:OnCursorChanged(20, -180, 1, 14)
 assert(caret:IsShown() and caret.point[4] == 27 and caret.point[5] == -184, "the caret follows the insertion point")
-assert(noteScroll:GetVerticalScroll() > 0, "typing below the viewport scrolls the cursor into view")
-noteBox.text = ""
+assert(noteOffset() > 0, "typing below the viewport scrolls the cursor into view")
+assert(scrollbar.value == noteOffset(), "following the caret also moves the scrollbar")
+scrollbar:SetValue(range)
+noteBox.cursorPosition = 41
+noteBox:OnCursorChanged(20, -180, 1, 14)
+assert(noteOffset() == range, "a caret update cannot undo a scrollbar drag")
+noteBox:OnMouseWheel(1)
+noteBox.cursorPosition = 42
+noteBox:OnCursorChanged(20, -180, 1, 14)
+assert(noteOffset() == range - 30, "the wheel can scroll up with the field focused")
+noteBox:OnMouseWheel(-1)
+noteBox.cursorPosition = 43
+noteBox:OnCursorChanged(20, -180, 1, 14)
+noteBox:OnTextChanged(false)
 noteBox:OnTextChanged(true)
-assert(noteField:GetHeight() == 26 and env.iWRPanel:GetHeight() == 335 and noteScroll:GetVerticalScroll() == 0,
+noteBox:OnSizeChanged(noteBox:GetWidth(), noteBox:GetHeight())
+assert(noteOffset() == range and scrollbar.value == range and noteBox:HasFocus(),
+    "scrolling down holds position through caret, text, and layout callbacks without clearing focus")
+local refreshAfterNavigation
+env.C_Timer.After = function(_, callback) refreshAfterNavigation = callback end
+noteBox:OnKeyDown("UP")
+env.C_Timer.After = originalAfter
+noteBox:OnCursorChanged(21, -180, 1, 14)
+refreshAfterNavigation()
+assert(noteOffset() < range - 30, "pressing an arrow key resumes following the caret")
+noteBox:SetText("", true)
+assert(noteField:GetHeight() == 26 and env.iWRPanel:GetHeight() == 335 and noteOffset() == 0,
     "deleting the note collapses the field and clears the previous scroll offset")
-noteBox.text = draftText
+assert(not scrollbar:IsShown() and scrollbar.maxValue == 0, "shortening the note clears its scrollbar range")
+noteBox.cursorPosition = 44
 noteBox:OnCursorChanged(0, -180, 1, 14)
-noteBox:OnTextChanged(true)
-assert(noteScroll:GetVerticalScroll() > 0, "resizing after a paste brings the caret back into view")
+noteBox:SetText(draftText, true)
+assert(noteOffset() > 0, "resizing after a paste brings the caret back into view")
 noteBox:OnHide()
 assert(not noteBox:HasFocus() and not caret:IsShown() and caretTimer.cancelled and noteField.borderColor[1] == 0.32,
     "hiding the editor clears focus, restores the border, and stops the blink")

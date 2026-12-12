@@ -82,7 +82,6 @@ iWR.GameVersionName = ""
 iWR.State = {
     InCombat = false,
     VersionMessaged = false,
-    PopupActive = false,
 }
 
 -- Temporary data structures
@@ -114,6 +113,7 @@ iWR.ActiveTimers = {}
 -- Settings with defaults
 iWR.SettingsDefault = {
     TooltipShowAuthor = true,
+    TooltipShowFullNote = false,
     DataSharing = true,
     DebugMode = false,
     GroupWarnings = true,
