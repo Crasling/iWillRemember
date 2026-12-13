@@ -380,12 +380,16 @@ function iWR:ConnectSharingPeer(contact, allowWho, debugAction, automaticSync)
         return
     end
     local recheck = debugAction and MANUAL_RECHECK or AUTOMATIC_RECHECK
-    if not confirmedSync and now() - peer.checkedAt < recheck and (not allowWho or peer.allowWho) then
+    -- On Forever, a status refresh can leave presence unknown. An explicit
+    -- sync may try a name handshake immediately after that weaker check.
+    local checkByName = allowWho and (not self:IsForeverClient()
+        or (peer.syncRequested and self:GetSharingPresence(contact.name) == "Unknown"))
+    if not confirmedSync and now() - peer.checkedAt < recheck and (not checkByName or peer.checkedByName) then
         report("availability was checked recently; recheck in " .. math.ceil(recheck - (now() - peer.checkedAt)) .. " seconds.")
         return
     end
     local scope, currentSession = self:GetSharingScope(), session
-    peer.checking, peer.checkedAt, peer.allowWho = true, now(), allowWho == true
+    peer.checking, peer.checkedAt, peer.checkedByName = true, now(), checkByName
     report("checking online availability.")
     self:CheckSharingPresence(contact, allowWho, function(online)
         if session ~= currentSession or scope ~= self:GetSharingScope() or not permitted(contact.name)

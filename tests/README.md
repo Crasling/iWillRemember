@@ -32,7 +32,7 @@ Only `iWRShareV1`, wire version 1, is registered. Old friend-sharing prefixes ar
 
 Packets are at most 255 bytes, paced at ten packets per second. There are at most eight simultaneous transfers, 4,096 parts per transfer, and 100 whitelist contacts per ruleset. Replies and acknowledgements can take fifteen minutes; an unconfirmed transfer retries at most twice and expires after one hour. There are no periodic discovery whispers. The hourly share uses the whitelist and native availability checks.
 
-Availability uses player GUID preflights, guild/group observations, and current-region WoW game accounts. Unknown manually entered names use exact-name Who searches only for a manual check/share or an active transfer. Searches are paced ten seconds apart and do not change Blizzard's Who routing or run while the Who window is open. An empty result stays Unknown; it is not proof of offline status. An offline server reply pauses further traffic to that contact for five minutes.
+Availability uses player GUID preflights, guild/group observations, and current-region WoW game accounts. On Forever, an inconclusive check leaves presence Unknown. Sync Now can then try a paced full-name handshake, and notes wait for a reciprocal reply. Other clients can use exact-name Who searches for manual checks or active transfers. Searches are paced ten seconds apart and respect Blizzard's Who routing and open Who window. An empty result stays Unknown. An offline server reply pauses further traffic to that contact for five minutes.
 
 ## In-game checks before release
 

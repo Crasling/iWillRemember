@@ -1,5 +1,5 @@
--- Only explicit whitelist entries may become sharing peers. Native presence
--- checks and paced Who searches never send chat whispers to discover a name.
+-- Only explicit whitelist entries may become sharing peers. Use native
+-- presence checks and paced Who searches where the client permits them.
 local known, checks, whoQueue = {}, {}, {}
 local whoActive, nextWhoAt, rosterAt, groupRosterAt = nil, 0, -100, -100
 local MAX_CONTACTS, PRESENCE_TTL = 100, 20
@@ -202,6 +202,9 @@ local function addPresenceCallback(request, callback)
 end
 
 local function queueWho(name, scope, callback)
+    -- On Forever, SendWho can be protected even outside combat. Leave
+    -- presence unknown so Sync Now can use its existing full-name handshake.
+    if iWR:IsForeverClient() then return callback(nil) end
     local id = key(name)
     for _, request in ipairs(whoQueue) do
         if request.scope == scope and key(request.name) == id then return addPresenceCallback(request, callback) end
@@ -218,10 +221,6 @@ local function checkForeverName(check)
     local observation = recentObservation(check.name)
     if observation and not observation.fromWhisperCheck then return finishPresenceCheck(check, observation.online) end
     known[key(check.name)] = nil
-    if check.allowWho then
-        iWR:DebugMsg("Whisper check could not confirm " .. check.name .. "; looking up the full name.", 3)
-        return queueWho(check.name, check.scope, function(online) finishPresenceCheck(check, online) end)
-    end
     finishPresenceCheck(check, nil)
 end
 
@@ -236,13 +235,12 @@ function iWR:CheckSharingPresence(contact, allowWho, callback)
         local check = checks[playerGuid]
         if check then
             if key(check.name) == key(contact.name) then
-                check.allowWho = check.allowWho or allowWho
                 return addPresenceCallback(check, callback)
             end
             if allowWho then return queueWho(contact.name, scope, callback) end
             return callback(nil)
         end
-        check = { name = contact.name, callbacks = { callback }, scope = scope, allowWho = allowWho }
+        check = { name = contact.name, callbacks = { callback }, scope = scope }
         checks[playerGuid] = check
         safe(C_ChatInfo.RequestCanLocalWhisperTarget, playerGuid)
         C_Timer.After(5, function()

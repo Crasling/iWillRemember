@@ -35,7 +35,7 @@ end
 local function client(name, options)
     options = options or {}
     local env, addon, state = {}, { L = { Yes = "Yes", No = "No", KeepAsPersonal = "Keep as personal" },
-        Version = "0.24.3", GameTocVersion = 16001, CurrentRealm = "Forever" }, {}
+        Version = "0.24.3", GameTocVersion = options.gameTocVersion or 16001, CurrentRealm = "Forever" }, {}
     setmetatable(env, { __index = _G }); env._G = env
     env.iWR, env.unpack = addon, table.unpack
     env.strmatch = string.match
@@ -104,7 +104,10 @@ local function client(name, options)
     env.C_FriendList = {
         GetNumFriends = function() error("legacy friends must not be consulted") end,
         AddFriend = function() error("sharing must never add friends") end,
-        SendWho = function(query) state.who[#state.who + 1] = query end,
+        SendWho = function(query)
+            state.who[#state.who + 1] = query
+            if addon:IsForeverClient() then error("SendWho is protected on Forever") end
+        end,
         GetNumWhoResults = function() return #(state.whoResults or {}) end,
         GetWhoInfo = function(index) return state.whoResults[index] end,
     }
@@ -365,7 +368,7 @@ assert(d.addon:AddSharingContact("Unknown Player"))
 d.addon:SyncWhitelistAutomatically(); advance(1)
 assert(#d.sent == 0 and #d.who == 0, "unknown names do not cause blind whispers or background Who searches")
 d.addon:RefreshSharingStatus()
-assert(#d.who == 1 and #d.sent == 0, "manual status refresh starts a lookup before sending")
+assert(#d.who == 0 and #d.sent == 0, "Forever refresh does not use protected Who or send a blind handshake")
 d.whoResults = { { fullName = "Different Player" } }; d:event("WHO_LIST_UPDATE"); advance(1)
 assert(#d.sent == 0 and d.addon:GetSharingPresence("Unknown Player") == "Unknown", "unrelated Who results are not proof of offline status")
 d:event("CHAT_MSG_SYSTEM", "No player named 'Unknown Player' is currently playing.")
@@ -649,27 +652,31 @@ modern.env.iWRDatabase["Modern Note-Forever"] = note("Modern Note")
 modern.addon:SyncWithWhitelist(); advance(5)
 assert(modernFriend.env.iWRDatabase["Modern Note-Forever"], "new WoW friends can supply presence without the legacy friend list")
 
-local lookupSender, lookup = client("Lookup Sender"), client("Lookup Receiver")
+local lookupSender = client("Lookup Sender", { gameTocVersion = 11508 })
+local lookup = client("Lookup Receiver", { gameTocVersion = 11508 })
+lookupSender.wireName, lookup.wireName = lookupSender.name, lookup.name
 whitelist(lookup, lookupSender)
 lookupSender.env.iWRDatabase["Lookup Note-Forever"] = note("Lookup Note")
 assert(lookupSender.addon:AddSharingContact(lookup.name))
 lookupSender.addon:SyncWithWhitelist()
-lookupSender.whoResults = { { fullName = lookup.name .. "-Hidden123" } }
+lookupSender.whoResults = { { fullName = lookup.name } }
 lookupSender:event("WHO_LIST_UPDATE"); advance(6)
 assert(lookup.env.iWRDatabase["Lookup Note-Forever"], "a positive name lookup can start sharing without a friend or known GUID")
 
-local chatLookup, chatReceiver = client("Chat Lookup"), client("Chat Receiver")
+local chatLookup = client("Chat Lookup", { gameTocVersion = 11508 })
+local chatReceiver = client("Chat Receiver", { gameTocVersion = 11508 })
+chatLookup.wireName, chatReceiver.wireName = chatLookup.name, chatReceiver.name
 whitelist(chatLookup, chatReceiver); whitelist(chatReceiver, chatLookup)
 chatLookup.env.WHO_LIST_FORMAT = "%s: Level %d %s - %s"
 chatLookup.env.iWRDatabase["Chat Result-Forever"] = note("Chat Result")
 chatLookup.addon:SyncWithWhitelist()
 chatLookup:event("CHAT_MSG_SYSTEM", "Other Person: Level 60 Paladin - Stormwind")
 assert(#chatLookup.sent == 0, "a different Who result cannot confirm the requested player")
-chatLookup:event("CHAT_MSG_SYSTEM", "|Hplayer:Chat-Receiver|h[Chat Receiver]|h: Level 60 Paladin - Stormwind")
+chatLookup:event("CHAT_MSG_SYSTEM", "|Hplayer:Chat Receiver|h[Chat Receiver]|h: Level 60 Paladin - Stormwind")
 advance(6)
 assert(chatReceiver.env.iWRDatabase["Chat Result-Forever"], "chat-routed Who results also support manually entered non-friends")
 
-local ordered = client("Ordered Lookup")
+local ordered = client("Ordered Lookup", { gameTocVersion = 11508 })
 assert(ordered.addon:AddSharingContact("Ordered Player"))
 ordered.env.WHO_LIST_FORMAT = "%2$d / %1$s / %3$s"
 ordered.addon:SyncWithWhitelist()
@@ -869,13 +876,11 @@ assert(reloadOwner.addon:GetSharingPeerStatus(reloadPeer.name) == "Unknown" and 
     and #reloadOwner.sent == reloadSends, "a stored GUID alone cannot prove a Forever contact is offline after reload")
 reloadPeer.env.iWRDatabase["Reload Recovery-Forever"] = note("Reload Recovery")
 reloadOwner.addon:SyncWithWhitelist()
-assert(#reloadOwner.who == 1 and #reloadOwner.sent == reloadSends, "manual sync falls back to exact Who after the GUID check")
-reloadOwner.whoResults = { { fullName = reloadPeer.name .. "-Hidden123" } }
-reloadOwner:event("WHO_LIST_UPDATE"); advance(8)
+advance(8)
 assert(reloadOwner.env.iWRDatabase["Reload Recovery-Forever"]
     and reloadOwner.addon:GetSharingPeerStatus(reloadPeer.name) == "iWR ready"
-    and reloadOwner.addon:GetSharingPresence(reloadPeer.name) == "Online",
-    "an exact name lookup reconnects both clients and a valid reply confirms live presence")
+    and reloadOwner.addon:GetSharingPresence(reloadPeer.name) == "Online" and #reloadOwner.who == 0,
+    "manual sync reconnects by full name after an inconclusive Forever GUID check without calling Who")
 
 local retrySender, retryReceiver = client("Ready Sender"), client("Ready Receiver")
 link(retrySender, retryReceiver); whitelist(retrySender, retryReceiver); whitelist(retryReceiver, retrySender)
@@ -894,16 +899,12 @@ distant.preflightStatus = 2
 distantPeer.wireName = "Distant Receiver-Askalon123"
 distantPeer.env.iWRDatabase["Distant Note-Forever"] = note("Distant Note")
 distant.addon:RefreshSharingStatus()
-assert(#distant.who == 1)
-distant:event("WHO_LIST_UPDATE"); advance(6)
-assert(#distant.sent == 0, "refreshing status never probes with an addon whisper after an inconclusive lookup")
+advance(6)
+assert(#distant.who == 0 and #distant.sent == 0, "refreshing status skips protected Who and leaves an inconclusive contact alone")
 distant.preflightTimeout = true
-distant.addon:SyncWithWhitelist(); advance(6)
-assert(#distant.who == 2 and #distant.sent == 0, "a silent GUID lookup still reaches the exact-name lookup")
-distant.whoResults = { { fullName = "Distant Bystander" } }
-distant:event("WHO_LIST_UPDATE"); advance(8)
-assert(countPackets(distant, "HELLO") == 1 and distant.env.iWRDatabase["Distant Note-Forever"],
-    "explicit manual sync finds a whitelisted peer by full name when both availability checks are inconclusive")
+distant.addon:SyncWithWhitelist(); advance(14)
+assert(#distant.who == 0 and countPackets(distant, "HELLO") == 1 and distant.env.iWRDatabase["Distant Note-Forever"],
+    "explicit manual sync finds a whitelisted peer by full name when the Forever GUID lookup times out")
 local distantChecks = distant.preflights
 distant.addon:SyncWithWhitelist(); advance(6)
 assert(countPackets(distant, "HELLO") == 2 and distant.preflights == distantChecks,
@@ -916,7 +917,7 @@ unverified.env.WhoFrame = { IsShown = function() return true end }
 unverified.addon:SyncWithWhitelist(); advance(6)
 unverified.addon:SyncWithWhitelist(); advance(1)
 assert(countPackets(unverified, "HELLO") == 1 and countPackets(unverified, "DATA") == 0 and #unverified.who == 0
-    and not next(unverifiedPeer.env.iWRDatabase), "a name probe is paced, respects the open Who window, and sends no notes before a reciprocal reply")
+    and not next(unverifiedPeer.env.iWRDatabase), "a name probe skips protected Who and sends no notes before a reciprocal reply")
 
 drop = function(packet) return packet.from == retryReceiver and packet.message:find("\tREADY\t", 1, true) end
 retrySender.addon:RefreshSharingStatus(); advance(1)

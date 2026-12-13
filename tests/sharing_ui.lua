@@ -211,8 +211,12 @@ for _, item in ipairs(widgets) do
     if item.text == "WhitelistSyncNow" then share = item end
 end
 assert(refresh and share, "availability and sharing have separate actions")
-refresh:OnClick(); share:OnClick()
-assert(#state.sent == 0, "UI actions do not bypass online checks for unknown players")
+refresh:OnClick()
+assert(addon:GetSharingPeerStatus("Suggested Paladin") == "Unknown" and #state.sent == 0 and #state.who == 0,
+    "refresh leaves an unknown Forever contact alone")
+share:OnClick(); fixture.advance(1)
+assert(#state.sent == 1 and state.sent[1].message:find("\tHELLO\t", 1, true) and #state.who == 0,
+    "Sync Now can handshake immediately after refresh without Who or sending notes")
 
 -- Use the actual DebugMsg gate to check both clicked buttons, including
 -- no-op paths, while proving Debug Mode off stays silent.
@@ -228,8 +232,8 @@ end
 env.iWRSettings.DebugMode = true
 refresh:OnClick(); share:OnClick()
 assert(logged("Refresh status clicked.") and logged("Sync now clicked."), "both actual buttons log their activation")
-assert(logged("whitelisted player(s), ruleset Normal (PvE)") and logged("already pending"),
-    "debug output explains the contact count, ruleset, and a pending check")
+assert(logged("whitelisted player(s), ruleset Normal (PvE)") and logged("availability was checked recently"),
+    "debug output explains the contact count, ruleset, and a recent check")
 local since = #messages
 env.iWRSettings.DataSharing = false
 refresh:OnClick(); share:OnClick()
