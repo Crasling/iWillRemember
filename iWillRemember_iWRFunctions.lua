@@ -204,25 +204,28 @@ function iWR:VerifyInputNote(Note)
 end
 
 iWR.Theme = iWR.Theme or {
-    panel = { 0.025, 0.022, 0.018, 0.98 },
-    header = { 0.10, 0.07, 0.035, 0.98 },
-    surface = { 0.08, 0.065, 0.05, 0.96 },
-    surfaceRaised = { 0.12, 0.085, 0.04, 0.98 },
-    border = { 0.42, 0.35, 0.19, 1 },
-    borderStrong = { 0.58, 0.43, 0.18, 1 },
+    panel = { 0.023, 0.020, 0.017, 0.98 },
+    header = { 0.048, 0.039, 0.030, 0.98 },
+    sidebar = { 0.039, 0.033, 0.027, 0.98 },
+    surface = { 0.027, 0.024, 0.021, 0.98 },
+    surfaceRaised = { 0.057, 0.048, 0.038, 0.98 },
+    control = { 0.075, 0.061, 0.044, 0.98 },
+    controlBorder = { 0.36, 0.29, 0.20, 1 },
+    selected = { 0.15, 0.10, 0.047, 1 },
+    category = { 0.93, 0.75, 0.48 },
+    text = { 0.97, 0.92, 0.83 },
+    muted = { 0.77, 0.71, 0.62 },
+    border = { 0.38, 0.29, 0.18, 1 },
+    borderStrong = { 0.26, 0.21, 0.15, 0.90 },
     gold = { 1.00, 0.59, 0.09, 1 },
-    goldSoft = { 0.78, 0.53, 0.18, 1 },
     danger = { 0.72, 0.20, 0.12, 1 },
     disabled = { 0.42, 0.42, 0.42, 1 },
 }
 
 local IWR_BACKDROP = {
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    tile = true,
-    tileSize = 16,
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1,
 }
 
 function iWR:StyleSurface(frame, variant)
@@ -231,8 +234,118 @@ function iWR:StyleSurface(frame, variant)
     local border = variant == "header" and self.Theme.borderStrong or self.Theme.border
     frame:SetBackdrop(IWR_BACKDROP)
     frame:SetBackdropColor(unpack(color))
-    frame:SetBackdropBorderColor(unpack(border))
+    if variant == "sidebar" then frame:SetBackdropBorderColor(0, 0, 0, 0)
+    else frame:SetBackdropBorderColor(unpack(border)) end
     return frame
+end
+
+function iWR:AddPanelRule(parent, inset, y)
+    local rule = parent:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("BOTTOMLEFT", inset, y)
+    rule:SetPoint("BOTTOMRIGHT", -inset, y)
+    rule:SetHeight(1)
+    rule:SetColorTexture(unpack(self.Theme.borderStrong))
+end
+
+function iWR:StyleDatabaseRow(row, variant, hoverLayer, inset)
+    if not row.databaseFill then
+        inset = inset or 0
+        local fill = row:CreateTexture(nil, "BACKGROUND")
+        fill:SetPoint("TOPLEFT", inset, 0)
+        fill:SetPoint("BOTTOMRIGHT", 0, 0)
+        row.databaseFill = fill
+
+        local rule = row:CreateTexture(nil, "BORDER")
+        rule:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+        rule:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+        rule:SetHeight(1)
+        local r, g, b = unpack(self.Theme.borderStrong)
+        rule:SetColorTexture(r, g, b, 0.62)
+
+        if hoverLayer then
+            local hover = row:CreateTexture(nil, hoverLayer)
+            hover:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+            hover:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 1)
+            local goldR, goldG, goldB = unpack(self.Theme.category)
+            hover:SetColorTexture(goldR, goldG, goldB, 0.09)
+            if hoverLayer ~= "HIGHLIGHT" then hover:Hide() end
+            row.databaseHover = hover
+        end
+    end
+    row.databaseFill:SetColorTexture(unpack(self.Theme[variant]))
+end
+
+function iWR:CreatePanelTitleBar(parent, height, context)
+    local header = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(height)
+    self:StyleSurface(header, "header")
+    header:SetBackdropBorderColor(0, 0, 0, 0)
+    self:AddPanelRule(header, 0, 0)
+    local icon = header:CreateTexture(nil, "ARTWORK")
+    local size = context and 30 or 25
+    icon:SetSize(size, size)
+    icon:SetPoint("LEFT", context and 17 or 14, 0)
+    icon:SetTexture(self.Icons.iWRIcon)
+    if context then
+        local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 57, -10)
+        title:SetText("iWillRemember")
+        local subtitle = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
+        subtitle:SetTextColor(unpack(self.Theme.muted))
+        subtitle:SetText(context .. " · v" .. self.Version)
+    end
+    return header
+end
+
+function iWR:CreatePanelCloseButton(parent, onClick)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(28, 28)
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(button)
+    hover:SetColorTexture(1, 0.72, 0.35, 0.12)
+    for _, direction in ipairs({ -1, 1 }) do
+        local line = button:CreateLine(nil, "ARTWORK")
+        line:SetStartPoint("CENTER", button, -4, direction * 4)
+        line:SetEndPoint("CENTER", button, 4, -direction * 4)
+        line:SetThickness(1.5)
+        line:SetColorTexture(unpack(self.Theme.text))
+    end
+    button:SetScript("OnClick", onClick)
+    parent.CloseButton = button
+    return button
+end
+
+function iWR:StylePanelNavigation(button, horizontal)
+    button.face = button:CreateTexture(nil, "BACKGROUND")
+    button.face:SetAllPoints(button)
+    button.face:SetColorTexture(unpack(self.Theme.control))
+    button.selection = button:CreateTexture(nil, "BACKGROUND")
+    button.selection:SetAllPoints(button)
+    button.selection:SetColorTexture(unpack(self.Theme.selected))
+    button.accent = button:CreateTexture(nil, "ARTWORK")
+    if horizontal then
+        button.accent:SetPoint("BOTTOMLEFT", 3, 0)
+        button.accent:SetPoint("BOTTOMRIGHT", -3, 0)
+        button.accent:SetHeight(2)
+    else
+        button.accent:SetPoint("TOPLEFT", 0, -4)
+        button.accent:SetPoint("BOTTOMLEFT", 0, 4)
+        button.accent:SetWidth(2)
+    end
+    button.accent:SetColorTexture(unpack(self.Theme.gold))
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(button)
+    hover:SetColorTexture(1, 0.78, 0.48, 0.08)
+end
+
+function iWR:UpdatePanelNavigation(button, selected)
+    button.face:SetShown(not selected)
+    button.selection:SetShown(selected)
+    button.accent:SetShown(selected)
+    button.text:SetTextColor(unpack(selected and self.Theme.text or self.Theme.muted))
 end
 
 local function setButtonVisual(button, active)
@@ -248,18 +361,15 @@ local function setButtonVisual(button, active)
         background = pressed and { 0.22, 0.045, 0.025, 0.98 } or { 0.16, 0.035, 0.025, 0.98 }
         border = hovered and { 0.92, 0.28, 0.14, 1 } or { 0.72, 0.20, 0.12, 1 }
     elseif active then
-        background = pressed and { 0.15, 0.10, 0.045, 0.98 } or { 0.12, 0.085, 0.035, 0.98 }
-        border = theme.gold
+        background = theme.selected
+        border = hovered and theme.border or theme.controlBorder
     else
-        background = pressed and { 0.12, 0.085, 0.045, 0.98 } or { 0.08, 0.06, 0.035, 0.98 }
-        border = hovered and theme.goldSoft or { 0.52, 0.38, 0.17, 1 }
+        background = (pressed or hovered) and theme.selected or theme.control
+        border = hovered and theme.border or theme.controlBorder
     end
-    if button.iWRSettingsControl and not destructive then
-        background = { 0.035, 0.030, 0.022, 1 }
-        if hovered or active then background = { 0.14, 0.10, 0.04, 1 } end
-        if pressed then background = { 0.09, 0.065, 0.025, 1 } end
-    end
-    if button.iWRRatingLevel ~= nil then
+    if button.iWRButtonBorderColor then
+        border = button.iWRButtonBorderColor
+    elseif button.iWRRatingLevel ~= nil then
         local r, g, b = iWR:GetLevelColor(button.iWRRatingLevel)
         border = { r, g, b, 1 }
     end
@@ -275,7 +385,7 @@ local function setButtonVisual(button, active)
     end
     if button.iWRButtonAccent then
         button.iWRButtonAccent:SetColorTexture(unpack(destructive and theme.danger or theme.gold))
-        button.iWRButtonAccent:Hide()
+        button.iWRButtonAccent:SetShown(active and not destructive and button.iWRRatingLevel == nil)
     end
     if button.iWRButtonShine then
         button.iWRButtonShine:Hide()
@@ -284,7 +394,7 @@ local function setButtonVisual(button, active)
     local font = (button.GetFontString and button:GetFontString()) or button.text
     if font then
         if destructive then font:SetTextColor(1, 0.55, 0.40)
-        else font:SetTextColor(unpack(theme.gold)) end
+        else font:SetTextColor(unpack(theme.text)) end
     end
 end
 
@@ -1278,6 +1388,60 @@ function iWR:GetNotePreview(note, maxLength)
     return text
 end
 
+function iWR:GetLatestNotes()
+    local latest = {}
+    local function include(key, entry, note, historyIndex)
+        if self:IsSharingSecret(note) or type(note) ~= "table" or not self:VerifyInputNote(note[1]) then return end
+
+        local noteDate = note[historyIndex and 4 or 5]
+        if self:IsSharingSecret(noteDate) or type(noteDate) ~= "string" then noteDate = "" end
+        local timestamp = note[3]
+        timestamp = not self:IsSharingSecret(timestamp) and tonumber(timestamp) or 0
+        if timestamp ~= timestamp then timestamp = 0 end
+        -- Dates break ties at month boundaries in the saved hour-based timestamps.
+        local day = noteDate:match("^%d%d%d%d%-%d%d%-%d%d$") or ""
+        local sequence = historyIndex or math.huge
+        local position = #latest + 1
+        while position > 1 do
+            local previous = latest[position - 1]
+            local newer = day > previous.day or (day == previous.day and (timestamp > previous.timestamp
+                or (timestamp == previous.timestamp and (key < previous.key
+                    or (key == previous.key and sequence > previous.sequence)))))
+            if not newer then break end
+            position = position - 1
+        end
+        if position > 10 then return end
+
+        local name, author = entry[4], note[historyIndex and 5 or 6]
+        local level, personal = note[2], note[historyIndex and 6 or 9]
+        table.insert(latest, position, {
+            key = key,
+            historyIndex = historyIndex,
+            name = not self:IsSharingSecret(name) and type(name) == "string" and name ~= "" and name or key,
+            author = not self:IsSharingSecret(author) and type(author) == "string" and author or "",
+            level = not self:IsSharingSecret(level) and type(level) == "number" and level or 0,
+            personal = not self:IsSharingSecret(personal) and personal == true,
+            text = note[1],
+            date = noteDate,
+            day = day,
+            timestamp = timestamp,
+            sequence = sequence,
+        })
+        latest[11] = nil
+    end
+
+    for key, entry in pairs(iWRDatabase or {}) do
+        if not self:IsSharingSecret(key) and type(key) == "string"
+            and not self:IsSharingSecret(entry) and type(entry) == "table" then
+            include(key, entry, entry)
+            local history = entry[10]
+            if not self:IsSharingSecret(history) and type(history) == "table" then
+                for index, note in ipairs(history) do include(key, entry, note, index) end
+            end
+        end
+    end
+    return latest
+end
 function iWR:AddNoteToTooltip(tooltip, note, color, prefix)
     local lineLength = self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH
     local text
@@ -1651,7 +1815,6 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
     -- Create the detail frame if it doesn't exist
     if not self.detailFrame then
         self.detailFrame = iWR:CreateiWRStyleFrame(UIParent, 420, 250, {"TOP", UIParent, "TOP", 0, -100})
-        self:StyleSurface(self.detailFrame, "panel")
         self.detailFrame:SetFrameStrata("DIALOG")
         self.detailFrame:EnableMouse(true)
         self.detailFrame:SetMovable(true)
@@ -1661,33 +1824,18 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
         self.detailFrame:SetScript("OnMouseUp", function(self) self:StopMovingOrSizing(); self:SetUserPlaced(true) end)
         self.detailFrame:RegisterForDrag("LeftButton", "RightButton")
 
-        -- Add a shadow effect
-        local shadow = CreateFrame("Frame", nil, self.detailFrame, "BackdropTemplate")
-        shadow:SetPoint("TOPLEFT", self.detailFrame, -1, 1)
-        shadow:SetPoint("BOTTOMRIGHT", self.detailFrame, 1, -1)
-        shadow:SetBackdrop({
-            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            edgeSize = 5,
-        })
-        shadow:SetBackdropBorderColor(0, 0, 0, 0.8)
-
-        -- Add a close button
-        local closeButton = CreateFrame("Button", nil, self.detailFrame, "UIPanelCloseButton")
-        closeButton:SetPoint("TOPRIGHT", self.detailFrame, "TOPRIGHT", 0, 0)
-        closeButton:SetScript("OnClick", function()
-            self.detailFrame:Hide()
-        end)
-
         -- Add a title bar
         local titleBar = CreateFrame("Frame", nil, self.detailFrame, "BackdropTemplate")
         titleBar:SetHeight(31)
         titleBar:SetPoint("TOP", self.detailFrame, "TOP", 0, 0)
         titleBar:SetWidth(self.detailFrame:GetWidth())
         self:StyleSurface(titleBar, "header")
+        local closeButton = self:CreatePanelCloseButton(titleBar, function() self.detailFrame:Hide() end)
+        closeButton:SetPoint("RIGHT", -4, 0)
 
         -- Add a title text
         local titleText = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-        titleText:SetPoint("CENTER", titleBar, "CENTER", 0, 0)
+        titleText:SetPoint("LEFT", titleBar, "LEFT", 12, 0)
         titleText:SetText(iWR.Colors.iWR .. L["DetailPlayerDetails"])
         titleText:SetTextColor(0.9, 0.9, 1, 1)
 
@@ -2936,9 +3084,15 @@ function iWR:CreateNote(Name, Note, Type, personal, identity)
     else
         updateMessage = L["CharNoteCreated"]
     end
-    local missingInfo = ""
-    if not nameColor then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteClassMissing"] end
-    if noteFaction == "" then missingInfo = missingInfo .. iWR.Colors.iWR .. L["CharNoteFactionMissing"] end
+    local missingInfo
+    if not nameColor and noteFaction == "" then
+        missingInfo = L["CharNoteClassFactionMissing"]
+    elseif not nameColor then
+        missingInfo = L["CharNoteClassMissing"]
+    elseif noteFaction == "" then
+        missingInfo = L["CharNoteFactionMissing"]
+    end
+    missingInfo = missingInfo and iWR.Colors.iWR .. missingInfo or ""
     if capitalizedRealm ~= iWR.CurrentRealm then
         print(L["CharNoteStart"] .. dbName .. iWR.Colors.Reset .. "-" .. capitalizedRealm .. updateMessage .. missingInfo)
     else

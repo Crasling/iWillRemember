@@ -2,6 +2,13 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.25.1 - Note Editor & Interface
+--------------------------------------------------------------------------------
+[ADDED] The database's Latest tab shows the 10 most recent written notes.
+[IMPROVED] Database rows and expanded note history are easier to scan, with full-row highlighting in Notes.
+[IMPROVED] Settings uses matching lists for My Characters and sync contacts. The note editor has wider fields, clearer rating buttons, and separate Simple and Advanced buttons.
+[IMPROVED] Shorter save messages report missing class and faction together.
+
 v0.24.14 - Portrait Menu Hotfix
 --------------------------------------------------------------------------------
 [FIXED] Prevent a Lua error when right-clicking protected player portraits.

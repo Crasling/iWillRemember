@@ -53,6 +53,7 @@ for _, debug in ipairs({false, true}) do
         "the exact reported editor values save while the target name is secret")
     assert(entry[12] == "DRUID" and entry[13] == "" and entry[8] == "",
         "class is safely inferred from the readable name color without inventing target data")
+    assert(output[#output][1]:find("CharNoteFactionMissing", 1, true), "only the missing faction is reported")
     assert(entry[6]:find("Crasling Mordaine", 1, true), "the author keeps the current character's full name")
     plain(entry)
 end
@@ -106,6 +107,10 @@ assert(not env.iWRDatabase[key] and env.iWRSettings.DeletedEntries[key],
 targetName, targetRealm = "Different", "Person"
 addon:CreateNote("Manual Player", "Manual", 6, true)
 assert(env.iWRDatabase["Manual Player-Forever"][12] == "", "a different target cannot supply another player's identity details")
+local confirmation = output[#output][1]
+assert(confirmation:find("CharNoteClassFactionMissing", 1, true)
+    and not confirmation:find("CharNoteClassMissing", 1, true)
+    and not confirmation:find("CharNoteFactionMissing", 1, true), "missing class and faction share one message")
 local selected = { key = "Selected Druid-Forever", class = "DRUID", race = "Tauren", faction = "Horde" }
 addon:AddNewNote("Selected Druid", "Saved from the editor", 6, true, selected)
 local savedSelection = env.iWRDatabase[selected.key]

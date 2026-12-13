@@ -27,78 +27,150 @@ local SETTINGS_BACKDROP = {
 }
 
 local function StyleSettingsSurface(frame, header)
-    frame:SetBackdrop(SETTINGS_BACKDROP)
-    if header then frame:SetBackdropColor(0.075, 0.058, 0.035, 0.98)
-    else frame:SetBackdropColor(0.025, 0.023, 0.020, 0.98) end
-    frame:SetBackdropBorderColor(0.32, 0.25, 0.14, 1)
+    iWR:StyleSurface(frame, header and "header" or "panel")
 end
 iWR.StyleSettingsSurface = StyleSettingsSurface
 
 local function StyleSettingsButton(button, destructive)
-    button.iWRSettingsControl = true
     iWR:StyleButton(button, destructive)
-    button.iWRButtonBackdrop:SetBackdrop(SETTINGS_BACKDROP)
-    -- Replacing the backdrop resets its tint, so restore this button's colors.
-    iWR:SetButtonActive(button, button.iWRActive)
 end
 iWR.StyleSettingsButton = StyleSettingsButton
 
-local SETTINGS_NAME_ROW_HEIGHT = 28
-local SETTINGS_NAME_ROW_INSET = 8
-local SETTINGS_NAME_REMOVE_WIDTH = 22
-local SETTINGS_NAME_REMOVE_GAP = 4
+local SETTINGS_NAME_ROW_HEIGHT = 34
+local SETTINGS_NAME_LIST_MARGIN = 20
+local SETTINGS_NAME_LIST_PADDING = 4
+local SETTINGS_NAME_ROW_INSET = 12
+local SETTINGS_NAME_REMOVE_WIDTH = 26
+local SHARING_STATUS_COLORS = {
+    ["iWR ready"] = { 0.46, 0.88, 0.57 },
+    ["Online"] = { 0.52, 0.77, 0.96 },
+    ["Checking"] = { 0.97, 0.75, 0.38 },
+    ["Waiting for iWR"] = { 0.97, 0.75, 0.38 },
+    ["Unreachable"] = { 1, 0.55, 0.45 },
+    ["Send failed"] = { 1, 0.55, 0.45 },
+    ["Different ruleset"] = { 1, 0.55, 0.45 },
+}
 
-local function CreateSettingsNameRow(parent, index, onRemove)
+local function CreateSettingsNameList(parent, y, emptyText)
+    local list = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    list:SetPoint("TOPLEFT", parent, "TOPLEFT", SETTINGS_NAME_LIST_MARGIN, y)
+    list:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -SETTINGS_NAME_LIST_MARGIN, y)
+    iWR:StyleSurface(list, "surfaceRaised")
+    list:SetBackdropBorderColor(unpack(iWR.Theme.borderStrong))
+
+    local empty = list:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    empty:SetPoint("TOPLEFT", SETTINGS_NAME_ROW_INSET, -13)
+    empty:SetPoint("TOPRIGHT", -SETTINGS_NAME_ROW_INSET, -13)
+    empty:SetJustifyH("LEFT")
+    empty:SetTextColor(unpack(iWR.Theme.muted))
+    empty:SetText(emptyText)
+    return list, empty
+end
+
+local function CreateSettingsNameRow(parent, index, onRemove, withStatus)
+    local theme = iWR.Theme
     local row = CreateFrame("Frame", nil, parent)
-    local y = -(index - 1) * SETTINGS_NAME_ROW_HEIGHT
+    local y = -SETTINGS_NAME_LIST_PADDING - (index - 1) * SETTINGS_NAME_ROW_HEIGHT
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
     row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y)
     row:SetHeight(SETTINGS_NAME_ROW_HEIGHT)
 
-    local divider = row:CreateTexture(nil, "BACKGROUND")
-    divider:SetHeight(1)
-    divider:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
-    divider:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
-    divider:SetColorTexture(0.35, 0.26, 0.15, 0.4)
-
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.label:SetPoint("LEFT", row, "LEFT", SETTINGS_NAME_ROW_INSET, 0)
-    row.label:SetJustifyH("LEFT")
-    row.label:SetWordWrap(false)
+    local hover = row:CreateTexture(nil, "BACKGROUND")
+    hover:SetPoint("TOPLEFT", 2, 0)
+    hover:SetPoint("BOTTOMRIGHT", -2, 1)
+    hover:SetColorTexture(unpack(theme.control))
+    hover:Hide()
+    iWR:AddPanelRule(row, SETTINGS_NAME_ROW_INSET, 0)
 
     local remove = CreateFrame("Button", nil, row)
-    remove:SetSize(SETTINGS_NAME_REMOVE_WIDTH, 22)
-    remove:SetPoint("LEFT", row.label, "RIGHT", SETTINGS_NAME_REMOVE_GAP, 0)
+    remove:SetSize(SETTINGS_NAME_REMOVE_WIDTH, SETTINGS_NAME_REMOVE_WIDTH)
+    remove:SetPoint("RIGHT", row, "RIGHT", -7, 0)
+    local removeHover = remove:CreateTexture(nil, "HIGHLIGHT")
+    removeHover:SetAllPoints(remove)
+    removeHover:SetColorTexture(0.72, 0.20, 0.12, 0.22)
     remove.text = remove:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     remove.text:SetPoint("CENTER")
     remove.text:SetText("×")
-    remove.text:SetTextColor(0.66, 0.61, 0.51)
+    remove.text:SetTextColor(unpack(theme.muted))
     remove:SetScript("OnEnter", function(self)
-        self.text:SetTextColor(1, 0.40, 0.32)
+        self.text:SetTextColor(1, 0.55, 0.45)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L["MyCharsRemove"]:format(row.displayName))
         GameTooltip:Show()
     end)
     remove:SetScript("OnLeave", function(self)
-        self.text:SetTextColor(0.66, 0.61, 0.51)
+        self.text:SetTextColor(unpack(theme.muted))
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     remove:SetScript("OnClick", function(self)
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-        self.text:SetTextColor(0.66, 0.61, 0.51)
+        self.text:SetTextColor(unpack(theme.muted))
         onRemove(row)
     end)
     row.remove = remove
+
+    local nameRight = remove
+    if withStatus then
+        local badge = row:CreateTexture(nil, "ARTWORK")
+        badge:SetSize(174, 20)
+        badge:SetPoint("RIGHT", remove, "LEFT", -8, 0)
+        badge:SetColorTexture(unpack(theme.panel))
+        row.statusDot = row:CreateTexture(nil, "OVERLAY")
+        row.statusDot:SetSize(5, 5)
+        row.statusDot:SetPoint("LEFT", badge, "LEFT", 9, 0)
+        row.status = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.status:SetPoint("LEFT", row.statusDot, "RIGHT", 7, 0)
+        row.status:SetPoint("RIGHT", badge, "RIGHT", -8, 0)
+        row.status:SetJustifyH("LEFT")
+        row.status:SetWordWrap(false)
+        nameRight = badge
+    end
+
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetPoint("LEFT", row, "LEFT", SETTINGS_NAME_ROW_INSET, 0)
+    row.label:SetPoint("RIGHT", nameRight, "LEFT", -8, 0)
+    row.label:SetJustifyH("LEFT")
+    row.label:SetWordWrap(false)
+    row.label:SetTextColor(unpack(theme.text))
+
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function()
+        hover:Show()
+        local contact = row.contact
+        if not contact and row.label:GetUnboundedStringWidth() <= row.label:GetWidth() then return end
+        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+        GameTooltip:SetText(row.displayName, 1, 1, 1, 1, true)
+        if contact then
+            GameTooltip:AddLine(row.currentStatus, unpack(SHARING_STATUS_COLORS[row.currentStatus] or theme.muted))
+            GameTooltip:AddLine(contact.lastSeen and (L["WhitelistLastSeen"] .. date("%Y-%m-%d %H:%M", contact.lastSeen))
+                or L["WhitelistNotSeen"], unpack(theme.muted))
+        end
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function()
+        hover:Hide()
+        if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+    end)
+    row:SetScript("OnHide", function()
+        hover:Hide()
+        if GameTooltip:IsOwned(row) or GameTooltip:IsOwned(remove) then GameTooltip:Hide() end
+    end)
     return row
 end
 
-local function SetSettingsNameRowText(row, name, width, statusWidth)
-    local available = width - 2 * SETTINGS_NAME_ROW_INSET - SETTINGS_NAME_REMOVE_WIDTH - SETTINGS_NAME_REMOVE_GAP
-    if statusWidth then available = available - statusWidth - SETTINGS_NAME_ROW_INSET end
-    if row.displayName == name and row.nameSpace == available then return end
-    row.displayName, row.nameSpace = name, available
-    row.label:SetText(name)
-    row.label:SetWidth(math.max(1, math.min(math.ceil(row.label:GetUnboundedStringWidth()), available)))
+local function SetSettingsNameRowText(row, name, status)
+    if row.displayName ~= name then
+        if GameTooltip:IsOwned(row) or GameTooltip:IsOwned(row.remove) then GameTooltip:Hide() end
+        row.displayName = name
+        row.label:SetText(name)
+    end
+    if status and status ~= row.currentStatus then
+        row.currentStatus = status
+        local color = SHARING_STATUS_COLORS[status] or iWR.Theme.muted
+        row.status:SetText(status)
+        row.status:SetTextColor(unpack(color))
+        row.statusDot:SetColorTexture(unpack(color))
+    end
 end
 
 local function CreateAppearanceReset(parent, hint, onClick)
@@ -170,22 +242,16 @@ end
 iWR.StyleSettingsScroll = StyleSettingsScroll
 
 local function CreateSectionHeader(parent, text, yOffset)
-    local header = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    local header = CreateFrame("Frame", nil, parent)
     header:SetHeight(24)
     header:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, yOffset)
     header:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -10, yOffset)
-    header:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8" })
-    header:SetBackdropColor(0.11, 0.08, 0.035, 0.6)
-
-    local accent = header:CreateTexture(nil, "ARTWORK")
-    accent:SetHeight(1)
-    accent:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, 0)
-    accent:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, 0)
-    accent:SetColorTexture(1, 0.59, 0.09, 0.4)
+    iWR:AddPanelRule(header, 0, 0)
 
     local label = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("LEFT", header, "LEFT", 8, 0)
-    label:SetText(text)
+    label:SetText(((text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+    label:SetTextColor(unpack(iWR.Theme.category))
 
     return header, yOffset - 34
 end
@@ -472,7 +538,6 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
 
     local popup = iWR:CreateiWRStyleFrame(UIParent, popupWidth, popupHeight, {"CENTER", UIParent, "CENTER"})
     popup:SetFrameStrata("DIALOG")
-    StyleSettingsSurface(popup)
     popup:EnableMouse(true)
     popup:SetMovable(true)
     popup:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -492,9 +557,8 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     pTitle:SetPoint("LEFT", pTitleBar, "LEFT", 12, 0)
     pTitle:SetText(L["SelectIcon"])
 
-    local pClose = CreateFrame("Button", nil, popup, "UIPanelCloseButton")
-    pClose:SetPoint("TOPRIGHT", popup, "TOPRIGHT", 0, 0)
-    pClose:SetScript("OnClick", function() popup:Hide(); iconPickerFrame = nil end)
+    local pClose = iWR:CreatePanelCloseButton(pTitleBar, function() popup:Hide(); iconPickerFrame = nil end)
+    pClose:SetPoint("RIGHT", -5, 0)
 
     -- Icon grid
     for i, path in ipairs(iWR.IconPickerList) do
@@ -644,6 +708,128 @@ StaticPopupDialogs["IWR_RESET_SETTINGS"] = {
 -- │                           Create Options Panel                                │
 -- ╰───────────────────────────────────────────────────────────────────────────────╯
 
+local function CreateSettingsNavigation(sidebar, groups, pageTitles, onSelect)
+    iWR:StyleSurface(sidebar, "sidebar")
+    local scroll = CreateFrame("ScrollFrame", nil, sidebar, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 3, -4)
+    scroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -17, 4)
+    StyleSettingsScroll(scroll)
+    local content = CreateFrame("Frame", nil, scroll)
+    local width = sidebar:GetWidth() - 20
+    content:SetSize(width, 1)
+    scroll:SetScrollChild(content)
+
+    local function UpdateScroll(offset)
+        local maximum = math.max(0, content:GetHeight() - scroll:GetHeight())
+        scroll:SetVerticalScroll(math.max(0, math.min(offset, maximum)))
+        scroll:EnableMouseWheel(maximum > 0)
+        if scroll.ScrollBar then scroll.ScrollBar:SetShown(maximum > 0) end
+    end
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        UpdateScroll(self:GetVerticalScroll() - delta * 30)
+    end)
+    scroll:HookScript("OnSizeChanged", function(self) UpdateScroll(self:GetVerticalScroll()) end)
+
+    local buttons, pageGroups = {}, {}
+    local active
+    local function Layout(revealActive)
+        local y = -8
+        local activeTop, activeBottom
+        for _, group in ipairs(groups) do
+            local header = group.header
+            local selectedGroup = group == pageGroups[active]
+            local color = selectedGroup and iWR.Theme.gold or iWR.Theme.category
+            header:SetPoint("TOPLEFT", content, "TOPLEFT", 3, y)
+            header.label:SetTextColor(unpack(color))
+            local x1, y1, x2, y2, x3, y3
+            if group.collapsed then
+                x1, y1, x2, y2, x3, y3 = -11, 3, -8, 0, -11, -3
+            else
+                x1, y1, x2, y2, x3, y3 = -13, 2, -10, -1, -7, 2
+            end
+            header.chevronStart:SetColorTexture(unpack(color))
+            header.chevronStart:SetStartPoint("RIGHT", header, x1, y1)
+            header.chevronStart:SetEndPoint("RIGHT", header, x2, y2)
+            header.chevronEnd:SetColorTexture(unpack(color))
+            header.chevronEnd:SetStartPoint("RIGHT", header, x2, y2)
+            header.chevronEnd:SetEndPoint("RIGHT", header, x3, y3)
+            y = y - header:GetHeight() - 3
+
+            for _, index in ipairs(group.pages) do
+                local button = buttons[index]
+                local selected = index == active
+                iWR:UpdatePanelNavigation(button, selected)
+                button:SetShown(not group.collapsed)
+                if not group.collapsed then
+                    button:SetPoint("TOPLEFT", content, "TOPLEFT", 3, y)
+                    if selected and revealActive then
+                        activeTop, activeBottom = -y, -y + button:GetHeight()
+                    end
+                    y = y - button:GetHeight() - 1
+                end
+            end
+            y = y - 4
+        end
+        content:SetHeight(-y)
+        scroll:UpdateScrollChildRect()
+        local offset = scroll:GetVerticalScroll()
+        if activeTop and activeTop < offset then
+            offset = activeTop
+        elseif activeBottom and activeBottom > offset + scroll:GetHeight() then
+            offset = activeBottom - scroll:GetHeight()
+        end
+        UpdateScroll(offset)
+    end
+
+    for _, group in ipairs(groups) do
+        local header = CreateFrame("Button", nil, content)
+        header:SetSize(width - 6, 22)
+        group.header = header
+
+        header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        header.label:SetPoint("LEFT", header, "LEFT", 8, 1)
+        header.label:SetPoint("RIGHT", header, "RIGHT", -22, 1)
+        header.label:SetJustifyH("LEFT")
+        header.label:SetWordWrap(false)
+        header.label:SetText((group.title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+
+        iWR:AddPanelRule(header, 7, 0)
+        header.chevronStart = header:CreateLine(nil, "ARTWORK")
+        header.chevronEnd = header:CreateLine(nil, "ARTWORK")
+        header.chevronStart:SetThickness(1.5)
+        header.chevronEnd:SetThickness(1.5)
+        local hover = header:CreateTexture(nil, "HIGHLIGHT")
+        hover:SetAllPoints(header)
+        hover:SetColorTexture(0.66, 0.48, 0.27, 0.13)
+        header:SetScript("OnClick", function()
+            group.collapsed = not group.collapsed
+            Layout()
+        end)
+
+        for _, index in ipairs(group.pages) do
+            local button = CreateFrame("Button", nil, content)
+            button:SetSize(width - 6, 24)
+            iWR:StylePanelNavigation(button)
+            button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            button.text:SetPoint("LEFT", button, "LEFT", 11, 0)
+            button.text:SetPoint("RIGHT", button, "RIGHT", -8, 0)
+            button.text:SetJustifyH("LEFT")
+            button.text:SetWordWrap(false)
+            button.text:SetText(pageTitles(index))
+            button:SetScript("OnClick", function() onSelect(index) end)
+            buttons[index], pageGroups[index] = button, group
+        end
+    end
+
+    local function SelectPage(index)
+        active = index
+        local group = pageGroups[index]
+        if group then group.collapsed = false end
+        Layout(true)
+    end
+    return SelectPage, buttons
+end
+
 function iWR:CreateOptionsPanel()
 
     -- ╭───────────────────────────────────────────────────────────────╮
@@ -655,18 +841,7 @@ function iWR:CreateOptionsPanel()
     settingsFrame:SetMovable(true)
     settingsFrame:SetFrameStrata("HIGH")
     settingsFrame:SetClampedToScreen(true)
-    StyleSettingsSurface(settingsFrame)
     iWR.SettingsFrame = settingsFrame
-
-    -- Shadow
-    local shadow = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
-    shadow:SetPoint("TOPLEFT", settingsFrame, -1, 1)
-    shadow:SetPoint("BOTTOMRIGHT", settingsFrame, 1, -1)
-    shadow:SetBackdrop({
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        edgeSize = 5,
-    })
-    shadow:SetBackdropBorderColor(0, 0, 0, 0.8)
 
     -- Drag
     settingsFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -677,19 +852,9 @@ function iWR:CreateOptionsPanel()
     -- ╭───────────────────────────────────────────────────────────────╮
     -- │                         Title Bar                             │
     -- ╰───────────────────────────────────────────────────────────────╯
-    local titleBar = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
-    titleBar:SetHeight(40)
-    titleBar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 1, -1)
-    titleBar:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -1, -1)
-    StyleSettingsSurface(titleBar, true)
-
-    local titleText = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    titleText:SetPoint("LEFT", titleBar, "LEFT", 15, 0)
-    titleText:SetText(iWR.Colors.iWR .. "iWillRemember|r  |cFFAAA08C" .. L["SettingsTitle"] .. "|r")
-
-    local closeButton = CreateFrame("Button", nil, settingsFrame, "UIPanelCloseButton")
-    closeButton:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -4, -4)
-    closeButton:SetScript("OnClick", function() iWR:SettingsClose() end)
+    local titleBar = iWR:CreatePanelTitleBar(settingsFrame, 57, strtrim(StripColorCodes(L["SettingsTitle"])))
+    local closeButton = iWR:CreatePanelCloseButton(titleBar, function() iWR:SettingsClose() end)
+    closeButton:SetPoint("RIGHT", -9, 0)
 
     -- ╭───────────────────────────────────────────────────────────────╮
     -- │                     Sidebar Navigation                        │
@@ -698,35 +863,32 @@ function iWR:CreateOptionsPanel()
 
     local sidebar = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
     sidebar:SetWidth(sidebarWidth)
-    sidebar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 10, -50)
-    sidebar:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 10, 30)
-    StyleSettingsSurface(sidebar)
-
-    local footer = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    footer:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 14, 11)
-    footer:SetText(L["SettingsSavedAutomatically"])
-    local versionText = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    versionText:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -14, 11)
-    versionText:SetText("v" .. iWR.Version)
+    sidebar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 10, -68)
+    sidebar:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 10, 14)
 
     -- ╭───────────────────────────────────────────────────────────────╮
     -- │                       Content Area                            │
     -- ╰───────────────────────────────────────────────────────────────╯
     local contentArea = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
     contentArea:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 10, 0)
-    contentArea:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -10, 30)
-    StyleSettingsSurface(contentArea)
+    contentArea:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -10, 14)
+    iWR:StyleSurface(contentArea, "surface")
+    contentArea:SetBackdropBorderColor(0, 0, 0, 0)
 
     local pageHeader = CreateFrame("Frame", nil, contentArea, "BackdropTemplate")
     pageHeader:SetPoint("TOPLEFT", 1, -1)
     pageHeader:SetPoint("TOPRIGHT", -1, -1)
-    pageHeader:SetHeight(58)
-    pageHeader.title = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    pageHeader.title:SetPoint("TOPLEFT", 20, -12)
-    pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    pageHeader.subtitle:SetPoint("TOPLEFT", 20, -34)
-    pageHeader.subtitle:SetPoint("TOPRIGHT", -20, -34)
+    pageHeader:SetHeight(46)
+    pageHeader.title = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    pageHeader.title:SetPoint("TOPLEFT", 15, -7)
+    pageHeader.title:SetTextColor(unpack(iWR.Theme.text))
+    pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pageHeader.subtitle:SetPoint("TOPLEFT", 15, -29)
+    pageHeader.subtitle:SetPoint("TOPRIGHT", -15, -29)
     pageHeader.subtitle:SetJustifyH("LEFT")
+    pageHeader.subtitle:SetWordWrap(true)
+    pageHeader.subtitle:SetTextColor(unpack(iWR.Theme.muted))
+    iWR:AddPanelRule(pageHeader, 15, 1)
     local pageInfo = {
         {L["Tab1General"], L["SettingsGeneralSummary"]},
         {L["Tab2Sync"], L["SettingsSyncSummary"]},
@@ -747,7 +909,7 @@ function iWR:CreateOptionsPanel()
 
     local function CreateTabContent()
         local container = CreateFrame("Frame", nil, contentArea)
-        container:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 5, -62)
+        container:SetPoint("TOPLEFT", pageHeader, "BOTTOMLEFT", 4, -4)
         container:SetPoint("BOTTOMRIGHT", contentArea, "BOTTOMRIGHT", -5, 5)
         container:Hide()
 
@@ -794,88 +956,29 @@ function iWR:CreateOptionsPanel()
 
     local tabContents = {generalContainer, syncContainer, backupContainer, customizeContainer, aboutContainer, iNIFContainer, iSTContainer, platynatorContainer, iRCContainer}
 
-    local sidebarButtons = {}
-    local activeIndex = 1
-
+    local selectNavigationPage
     local function ShowTab(index)
         if openSettingsDropdown then openSettingsDropdown:Hide() end
-        activeIndex = index
+        selectNavigationPage(index)
         pageHeader.title:SetText(pageInfo[index][1])
         pageHeader.subtitle:SetText(pageInfo[index][2])
+        pageHeader:SetHeight(math.max(46, 34 + pageHeader.subtitle:GetStringHeight()))
         for i, content in ipairs(tabContents) do
             content:SetShown(i == index)
         end
-        -- Update sidebar button highlights
-        for i, btn in pairs(sidebarButtons) do
-            btn.selected = i == index
-            btn.selection:SetShown(btn.selected)
-            btn.accent:SetShown(btn.selected)
-            if btn.selected then btn.text:SetTextColor(1, 0.73, 0.25)
-            else btn.text:SetTextColor(0.78, 0.74, 0.65) end
-        end
     end
 
-    -- Build sidebar with section headers and tab buttons
-    local sidebarItems = {
-        {type = "header", label = L["SidebarHeaderiWR"]},
-        {type = "tab", label = L["Tab1General"], index = 1},
-        {type = "tab", label = L["Tab2Sync"], index = 2},
-        {type = "tab", label = L["Tab3Backup"], index = 3},
-        {type = "tab", label = L["Tab5Customize"], index = 4},
-        {type = "tab", label = L["Tab4About"], index = 5},
+    local groups = {
+        { title = L["SidebarHeaderiWR"], pages = { 1, 2, 3, 4, 5 } },
+        { title = L["SidebarHeaderOtherAddons"], pages = { 6, 7, 9 }, collapsed = true },
     }
-
-    local platynatorLoaded = iWR.IsPlatynatorLoaded and iWR:IsPlatynatorLoaded()
-    if platynatorLoaded then
-        table.insert(sidebarItems, {type = "tab", label = L["TabPlatynator"], index = 8})
+    if iWR.IsPlatynatorLoaded and iWR:IsPlatynatorLoaded() then
+        table.insert(groups[1].pages, 8)
     end
-
-    table.insert(sidebarItems, {type = "header", label = L["SidebarHeaderOtherAddons"]})
-    table.insert(sidebarItems, {type = "tab", label = L["TabINIFPromo"], index = 6})
-    table.insert(sidebarItems, {type = "tab", label = L["TabISTPromo"], index = 7})
-    table.insert(sidebarItems, {type = "tab", label = L["TabIRCPromo"], index = 9})
-
-    local sidebarY = -10
-    for _, item in ipairs(sidebarItems) do
-        if item.type == "header" then
-            local headerText = sidebar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-            headerText:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 12, sidebarY - 2)
-            headerText:SetText(item.label)
-            sidebarY = sidebarY - 20
-        else
-            local btn = CreateFrame("Button", nil, sidebar)
-            btn:SetSize(sidebarWidth - 12, 30)
-            btn:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 6, sidebarY)
-
-            local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            text:SetPoint("LEFT", btn, "LEFT", 14, 0)
-            text:SetText(item.label)
-            btn.text = text
-            btn.selection = btn:CreateTexture(nil, "BACKGROUND")
-            btn.selection:SetAllPoints(btn)
-            btn.selection:SetColorTexture(0.85, 0.52, 0.12, 0.14)
-            btn.accent = btn:CreateTexture(nil, "ARTWORK")
-            btn.accent:SetPoint("TOPLEFT", 0, -3)
-            btn.accent:SetPoint("BOTTOMLEFT", 0, 3)
-            btn.accent:SetWidth(2)
-            btn.accent:SetColorTexture(1, 0.67, 0.16, 1)
-
-            local highlight = btn:CreateTexture(nil, "HIGHLIGHT")
-            highlight:SetAllPoints(btn)
-            highlight:SetColorTexture(1, 1, 1, 0.08)
-
-            local tabIndex = item.index
-            btn:SetScript("OnClick", function()
-                ShowTab(tabIndex)
-            end)
-
-            sidebarButtons[tabIndex] = btn
-            sidebarY = sidebarY - 32
-        end
-    end
-
-    -- Show first tab by default
-    ShowTab(1)
+    local sidebarButtons
+    selectNavigationPage, sidebarButtons = CreateSettingsNavigation(sidebar, groups, function(index)
+        return pageInfo[index][1]
+    end, ShowTab)
 
     -- Track checkboxes for RefreshSettingsPanel
     local checkboxRefs = {}
@@ -1043,16 +1146,11 @@ function iWR:CreateOptionsPanel()
     _, y = CreateInfoText(generalContent, L["MyCharsDescription"], y, "GameFontDisableSmall")
 
     local characterListTop = y
-    local characterList = CreateFrame("Frame", nil, generalContent)
-    characterList:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, characterListTop)
-    characterList:SetPoint("TOPRIGHT", generalContent, "TOPRIGHT", -20, characterListTop)
-    local emptyCharacters = characterList:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    emptyCharacters:SetPoint("TOPLEFT", SETTINGS_NAME_ROW_INSET, -5)
-    emptyCharacters:SetText(L["MyCharsEmpty"])
+    local characterList, emptyCharacters = CreateSettingsNameList(generalContent, characterListTop, L["MyCharsEmpty"])
 
     local chatOutput = CreateFrame("Frame", nil, generalContent)
-    chatOutput:SetPoint("TOPLEFT", characterList, "BOTTOMLEFT", -20, -12)
-    chatOutput:SetPoint("TOPRIGHT", characterList, "BOTTOMRIGHT", 20, -12)
+    chatOutput:SetPoint("TOPLEFT", characterList, "BOTTOMLEFT", -SETTINGS_NAME_LIST_MARGIN, -12)
+    chatOutput:SetPoint("TOPRIGHT", characterList, "BOTTOMRIGHT", SETTINGS_NAME_LIST_MARGIN, -12)
 
     local characterRows, displayedCharacters = {}, nil
     local function UpdateMyCharsDisplay()
@@ -1074,12 +1172,12 @@ function iWR:CreateOptionsPanel()
                 end)
                 characterRows[index] = row
             end
-            SetSettingsNameRowText(row, name, contentWidth - 40)
+            SetSettingsNameRowText(row, name)
             row:Show()
         end
         for index = #names + 1, #characterRows do characterRows[index]:Hide() end
         emptyCharacters:SetShown(#names == 0)
-        local listHeight = math.max(#names, 1) * SETTINGS_NAME_ROW_HEIGHT
+        local listHeight = math.max(#names, 1) * SETTINGS_NAME_ROW_HEIGHT + 2 * SETTINGS_NAME_LIST_PADDING
         characterList:SetHeight(listHeight)
         generalContent:SetHeight(-characterListTop + listHeight + 12 + chatOutput:GetHeight() + 20)
         local scroll = scrollFrames[1]
@@ -1199,19 +1297,18 @@ function iWR:CreateOptionsPanel()
     review:SetText(L["SharedRemovalsTitle"])
     review:SetScript("OnClick", function() iWR:ProcessRemoveRequestQueue(true) end)
 
-    local list = CreateFrame("ScrollFrame", nil, syncContent, "UIPanelScrollFrameTemplate")
-    list:SetPoint("TOPLEFT", syncContent, "TOPLEFT", 20, y - 4)
-    list:SetPoint("TOPRIGHT", syncContent, "TOPRIGHT", -36, y - 4)
-    list:SetHeight(240)
+    _, y = CreateSectionHeader(syncContent, L["Whitelist"], y - 6)
+    local listTop = y
+    local contactList, empty = CreateSettingsNameList(syncContent, listTop, L["WhitelistEmpty"])
+    local list = CreateFrame("ScrollFrame", nil, contactList, "UIPanelScrollFrameTemplate")
+    list:SetPoint("TOPLEFT", contactList, "TOPLEFT", 1, -1)
+    list:SetPoint("TOPRIGHT", contactList, "TOPRIGHT", -1, -1)
     StyleSettingsScroll(list)
     local content = CreateFrame("Frame", nil, list)
-    content:SetSize(480, 240)
+    content:SetSize(contentWidth - 2 * SETTINGS_NAME_LIST_MARGIN - 2, 1)
     list:SetScrollChild(content)
     local rows = {}
-    local statusWidth = 156
-    local empty = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    empty:SetPoint("TOPLEFT", content, "TOPLEFT", SETTINGS_NAME_ROW_INSET, -5)
-    empty:SetText(L["WhitelistEmpty"])
+    local visibleRows = 7
 
     function iWR:RefreshSharingPanel()
         rulesetText:SetText(L["WhitelistRuleset"] .. self:GetSharingRulesetLabel())
@@ -1227,58 +1324,40 @@ function iWR:CreateOptionsPanel()
                     else
                         self:RefreshSharingPanel()
                     end
-                end)
-                row.status = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-                row.status:SetPoint("RIGHT", row, "RIGHT", -SETTINGS_NAME_ROW_INSET, 0)
-                row.status:SetWidth(statusWidth)
-                row.status:SetJustifyH("RIGHT")
-                row.status:SetWordWrap(false)
-                row:EnableMouse(true)
-                row:SetScript("OnEnter", function()
-                    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(row.contact.name)
-                    GameTooltip:AddLine(self:GetSharingPeerStatus(row.contact.name), 1, 0.82, 0.35)
-                    GameTooltip:AddLine(row.contact.lastSeen and
-                        (L["WhitelistLastSeen"] .. date("%Y-%m-%d %H:%M", row.contact.lastSeen))
-                        or L["WhitelistNotSeen"], 0.7, 0.7, 0.7)
-                    GameTooltip:Show()
-                end)
-                row:SetScript("OnLeave", function()
-                    if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
-                end)
+                end, true)
                 rows[index] = row
             end
             row.contact = contact
-            SetSettingsNameRowText(row, contact.name, content:GetWidth(), statusWidth)
-            local status = self:GetSharingPeerStatus(contact.name)
-            row.status:SetText(status)
-            if status == "iWR ready" then row.status:SetTextColor(0.2, 1, 0.3)
-            elseif status == "Offline" or status == "Unreachable" or status == "Send failed" or status == "Different ruleset" then
-                row.status:SetTextColor(1, 0.35, 0.25)
-            else row.status:SetTextColor(0.75, 0.75, 0.75) end
+            SetSettingsNameRowText(row, contact.name, self:GetSharingPeerStatus(contact.name))
             row:Show()
         end
         for index = #contacts + 1, #rows do rows[index]:Hide() end
-        local height = math.max(list:GetHeight(), #contacts * SETTINGS_NAME_ROW_HEIGHT)
+        local rowCount = math.max(1, #contacts)
+        local height = rowCount * SETTINGS_NAME_ROW_HEIGHT + 2 * SETTINGS_NAME_LIST_PADDING
         if content:GetHeight() ~= height then
+            local viewportHeight = math.min(rowCount, visibleRows) * SETTINGS_NAME_ROW_HEIGHT + 2 * SETTINGS_NAME_LIST_PADDING
             content:SetHeight(height)
+            list:SetHeight(viewportHeight)
+            contactList:SetHeight(viewportHeight + 2)
             list:UpdateScrollChildRect()
-            local maxScroll = list:GetVerticalScrollRange()
-            if list:GetVerticalScroll() > maxScroll then list:SetVerticalScroll(maxScroll) end
+            list:SetVerticalScroll(math.min(list:GetVerticalScroll(), list:GetVerticalScrollRange()))
+            local overflow = rowCount > visibleRows
+            list:EnableMouseWheel(overflow)
+            if list.ScrollBar then list.ScrollBar:SetShown(overflow) end
+
+            syncContent:SetHeight(-listTop + viewportHeight + 22)
+            local pageScroll = scrollFrames[2]
+            pageScroll:UpdateScrollChildRect()
+            pageScroll:SetVerticalScroll(math.min(pageScroll:GetVerticalScroll(), pageScroll:GetVerticalScrollRange()))
         end
     end
     syncContent:HookScript("OnShow", function() iWR:RefreshSharingPanel() end)
-    list:SetScript("OnSizeChanged", function(_, width)
-        content:SetWidth(width)
-        iWR:RefreshSharingPanel()
-    end)
     local statusElapsed = 0
     syncContent:HookScript("OnUpdate", function(_, delta)
         statusElapsed = statusElapsed + delta
         if statusElapsed >= 1 then statusElapsed = 0; iWR:RefreshSharingPanel() end
     end)
     iWR:RefreshSharingPanel()
-    scrollChildren[2]:SetHeight(math.abs(y) + 270)
 
     -- Backup settings
     y = -10

@@ -41,7 +41,8 @@ assert(first.name == "First Player", "a roster entry keeps the full name when Un
 local functionSource = assert(io.open("iWillRemember_iWRFunctions.lua", "rb"))
 local warningSource = functionSource:read("*a"):gsub("\r\n", "\n")
 functionSource:close()
-for _, method in ipairs({ "CheckGroupMembersAgainstDatabase", "GetDatabaseEntry" }) do
+addon.Theme = assert(load("return " .. assert(warningSource:match("iWR%.Theme = iWR%.Theme or (%b{})"))))()
+for _, method in ipairs({ "CheckGroupMembersAgainstDatabase", "GetDatabaseEntry", "StyleDatabaseRow" }) do
     local body = assert(warningSource:match("(function iWR:" .. method .. "%b().-\nend)"))
     assert(load("local L = iWR.L\n" .. body, method, "t", env))()
 end

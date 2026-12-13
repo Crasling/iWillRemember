@@ -28,6 +28,7 @@ local function widget(kind, parent)
     end
     function methods:SetPoint(...) self.point = { ... } end
     function methods:SetAllPoints(target) self.allPointsTarget = target end
+    function methods:CreateLine() return widget("Line", self) end
     function methods:SetClipsChildren(value) self.clipsChildren = value end
     function methods:SetHitRectInsets(...) self.hitRectInsets = { ... } end
     function methods:ClearAllPoints() self.point = nil end
@@ -39,6 +40,7 @@ local function widget(kind, parent)
         return self.height or 86
     end
     function methods:SetMultiLine(value) self.multiline = value end
+    function methods:IsMultiLine() return self.multiline == true end
     function methods:SetMaxBytes(value) self.maxBytes = value end
     function methods:SetBlinkSpeed(value) self.blinkSpeed = value end
     function methods:SetAltArrowKeyMode(value) self.altArrowKeyMode = value end
@@ -146,6 +148,13 @@ env.GameTooltip = {
     Hide = function() tooltipText, tooltipOwner = nil, nil end,
 }
 env.syncContent, env.scrollChildren, env.checkboxRefs = widget("Frame"), { {}, widget("Frame") }, {}
+env.contentWidth = 592
+env.scrollFrames = { nil, widget("ScrollFrame") }
+env.scrollFrames[2]:SetScrollChild(env.syncContent)
+local functions = read("iWillRemember_iWRFunctions.lua")
+addon.Theme = assert(load("return " .. assert(functions:match("iWR%.Theme%s*=%s*iWR%.Theme or (%b{})"))))()
+local rule = assert(functions:match("(function iWR:AddPanelRule%b().-\nend)"))
+assert(load(rule, "list divider", "t", env))()
 local helper = assert(read("iWillRemember_iWRFunctions.lua"):match("(function iWR:AttachAutocomplete%b().-\nend)"))
 assert(load("local IWR_BACKDROP = {}; local function IsMouseOverFrame() return false end\n" .. helper, "autocomplete", "t", env))()
 local source = read("iWillRemember_OptionsPanel.lua")
@@ -172,10 +181,25 @@ for _, item in ipairs(widgets) do
         remove = item
     end
 end
-assert(remove and remove.text:GetText() == "×" and remove.point[2] == remove.parent.label,
-    "each whitelist row places a plain X beside its name")
-assert(remove.parent.status:GetText() ~= "" and remove.parent.status.point[1] == "RIGHT",
-    "the whitelist keeps a separate status column")
+assert(remove and remove.text:GetText() == "×" and remove.point[1] == "RIGHT" and remove.point[2] == remove.parent,
+    "each whitelist row anchors its X in the same right-hand column")
+assert(remove.parent.status:GetText() ~= "" and remove.parent.statusDot and remove.parent.status.point[1] == "RIGHT",
+    "the whitelist keeps an aligned status label and indicator")
+local contactScroll = remove.parent.parent.parent
+assert(not contactScroll.wheelEnabled and not contactScroll.ScrollBar:IsShown(),
+    "a short contact list leaves scrolling to the settings page")
+local sharingContacts = env.iWRSettings.SyncList
+local longList = {}
+for index = 1, 9 do longList[index] = { name = "Contact " .. string.char(64 + index), type = "wow" } end
+env.iWRSettings.SyncList = longList
+addon:RefreshSharingPanel()
+assert(contactScroll.wheelEnabled and contactScroll.ScrollBar:IsShown() and contactScroll:GetVerticalScrollRange() > 0,
+    "a long contact list scrolls within its card")
+contactScroll:SetVerticalScroll(contactScroll:GetVerticalScrollRange())
+env.iWRSettings.SyncList = sharingContacts
+addon:RefreshSharingPanel()
+assert(contactScroll:GetVerticalScroll() == 0 and not contactScroll.ScrollBar:IsShown(),
+    "shrinking the list restores its compact size and resets its scroll offset")
 remove:OnEnter()
 assert(tooltipText == "Remove Manual Stranger")
 local nameRowHeight = remove.parent:GetHeight()
@@ -192,7 +216,6 @@ assert(#state.sent == 0, "UI actions do not bypass online checks for unknown pla
 
 -- Use the actual DebugMsg gate to check both clicked buttons, including
 -- no-op paths, while proving Debug Mode off stays silent.
-local functions = read("iWillRemember_iWRFunctions.lua")
 local debugMethod = assert(functions:match("(function iWR:DebugMsg%b().-\nend)"))
 addon.L.DebugInfo, addon.L.DebugWarning, addon.L.DebugError = "INFO: ", "WARNING: ", "ERROR: "
 local messages = {}
@@ -267,7 +290,7 @@ function addon:CreateiWRStyleFrame(parent, width, height)
     frame:SetSize(width, height)
     return frame
 end
-for _, method in ipairs({ "GetPlainNoteText", "GetNotePreview" }) do
+for _, method in ipairs({ "GetPlainNoteText", "GetNotePreview", "CreatePanelCloseButton", "AddPanelRule", "CreatePanelTitleBar" }) do
     local body = assert(functions:match("(function iWR:" .. method .. "%b().-\nend)"))
     assert(load(body, method, "t", env))()
 end
@@ -294,8 +317,12 @@ assert(launchReview and not launchReview.disabled, "the Sync page offers to reop
 launchReview:OnClick()
 local reviewFrame = assert(addon.SharedRemovalReview)
 local reviewButtons = {}
+local reviewClose
 for _, item in ipairs(widgets) do
     if item.kind == "Button" and item.parent == reviewFrame then reviewButtons[item.text] = item end
+    if item.kind == "Button" and item.parent and item.parent.parent == reviewFrame and item.parent.CloseButton == item then
+        reviewClose = item
+    end
 end
 local selectAll = reviewButtons[addon.L.SharedRemovalsSelectAll]
 local clearSelection = reviewButtons[addon.L.SharedRemovalsClearSelection]
@@ -314,7 +341,7 @@ keepPersonal:OnClick()
 assert(firstEntry[9] and secondEntry[9] and not lateEntry[9] and not addon.Queues.RemoveRequests[firstID]
     and not addon.Queues.RemoveRequests[secondID] and addon.Queues.RemoveRequests[lateID],
     "a batch applies to the selected rows without including a request that arrived later")
-reviewButtons["×"]:OnClick()
+assert(reviewClose, "the review header has a close button"):OnClick()
 assert(not reviewFrame:IsShown() and addon.Queues.RemoveRequests[lateID],
     "closing the review leaves unanswered requests pending")
 launchReview:OnClick()
@@ -359,7 +386,8 @@ for _, item in ipairs(widgets) do
 end
 assert(#removeButtons == 2 and removeButtons[1].parent.label:GetText() == "Alpha Priest"
     and removeButtons[2].parent.label:GetText() == "Zeta Paladin", "alphabetical character rows each have a remove button")
-assert(removeButtons[1].parent:GetHeight() == nameRowHeight and removeButtons[1].point[2] == removeButtons[1].parent.label,
+assert(removeButtons[1].parent:GetHeight() == nameRowHeight and removeButtons[1].point[1] == "RIGHT"
+    and removeButtons[1].point[2] == removeButtons[1].parent,
     "both lists use the same row height and inline remove placement")
 local fullHeight = env.generalContent:GetHeight()
 env.scrollFrames[1]:SetVerticalScroll(env.scrollFrames[1]:GetVerticalScrollRange())
@@ -394,36 +422,31 @@ for _, method in ipairs({ "CaptureCombatNoteDraft", "RestoreCombatNoteDraft", "H
 end
 addon.L.DefaultNameInput, addon.L.DefaultNoteInput = "Enter name", "Enter note"
 addon.L.MenuModeSimple, addon.L.MenuModeAdvanced = "Simple", "Advanced"
-addon.L.NoteHeader = "Note"
+addon.L.PlayerNameHeader, addon.L.NoteHeader, addon.L.ClearButton = "Player Name", "Note", "Clear"
 addon.Colors.iWR = addon.Colors.iWR or "|cffff9716"
-addon.Icons = { Database = "Test database icon" }
+addon.Icons = { Database = "Test database icon", iWRIcon = "Test addon logo" }
 env.iWRPanel, env.iWRNameInput = widget("Frame"), widget("EditBox")
-env.menuContent, env.noteTitle, env.ADVANCED_MENU_HEIGHT, env.L = env.iWRPanel, widget("FontString"), 335, addon.L
+env.EDITOR_FIELD_WIDTH, env.EDITOR_INSET, env.ADVANCED_MENU_HEIGHT, env.L = 334, 18, 335, addon.L
 env.iWRPanel:SetHeight(env.ADVANCED_MENU_HEIGHT)
 addon.StyleSettingsSurface, addon.StyleSettingsScroll = env.StyleSettingsSurface, env.StyleSettingsScroll
 function addon.StyleSettingsSurface(frame) frame:SetBackdropBorderColor(0.32, 0.25, 0.14, 1) end
-local noteEditorStart = assert(editorSource:find("local NOTE_FIELD_MIN_HEIGHT =", 1, true))
+local noteEditorStart = assert(editorSource:find("local noteTitle = ", 1, true))
 local noteEditorEnd = assert(editorSource:find("-- Relation controls", noteEditorStart, true))
 local sharedInputStart = assert(editorSource:find("local focusedEditorInput", 1, true))
-local sharedInputEnd = assert(editorSource:find("local playerNameTitle", sharedInputStart, true))
-local nameInputStart = assert(editorSource:find("local playerIdentityRow", sharedInputEnd, true))
-local nameInputEnd = assert(editorSource:find("local noteTitle", nameInputStart, true))
 local titleBarStart = assert(editorSource:find("local TITLE_BUTTON_SIZE", 1, true))
-local titleBarEnd = assert(editorSource:find("local menuContent", titleBarStart, true))
 local titleHelpStart = assert(editorSource:find("local helpIcon", noteEditorEnd, true))
 local titleHelpEnd = assert(editorSource:find("local sliderSeparator", titleHelpStart, true))
-local titleDatabaseStart = assert(editorSource:find("local openDatabaseButton", titleHelpEnd, true))
 local menuModeStart = assert(editorSource:find("local menuModeToggle = CreateFrame", noteEditorEnd, true))
-local menuModeEnd = assert(editorSource:find("function iWR:SetSimpleMenu", menuModeStart, true))
+local menuModeEnd = assert(editorSource:find('iWRPanel:HookScript("OnShow"', menuModeStart, true))
 for _, name in ipairs({ "sliderSeparator", "sliderHeader", "relationIconFrame", "sliderTrack",
-    "sliderThumb", "sliderLowLabel", "sliderHighLabel", "sliderValueText", "saveNoteButton", "clearNoteButton",
-    "simpleContainer", "relationCard" }) do
+    "sliderThumb", "sliderLowLabel", "sliderHighLabel", "sliderValueText" }) do
     env[name] = widget("Frame")
 end
-env.simpleContainer:SetHeight(130)
-env.BuildSimpleMenu, env.UpdateSimpleHighlight = function() end, function() end
 addon.StyleSettingsButton = env.StyleSettingsButton
-env.UIParent, env.playerNameTitle = widget("Frame"), widget("FontString")
+function addon:SetButtonActive(button, active) button.iWRActive = active end
+function addon:GetIcon(value) return "Test rating icon " .. value end
+function addon:GetTypeName(value) return "Rating " .. value end
+env.UIParent = widget("Frame")
 env.IWR_RACE_ICONS, env.IWR_RACE_FACTIONS, env.CLASS_ICON_TCOORDS = {}, { TAUREN = "Horde" }, {}
 env.GetStoredClassToken = function() end
 local restrictedTarget = {}
@@ -436,17 +459,12 @@ env.iWRMemory.GroupLog = {
     { name = "Matchbox Druid", realm = "Forever", class = "DRUID", race = "Tauren" },
 }
 local saveButtonStart = assert(editorSource:find("local saveNoteButton = CreateFrame", noteEditorEnd, true))
-local saveButtonEnd = assert(editorSource:find("local simpleContainer = CreateFrame", saveButtonStart, true))
-local modeToggle, titleBar, titleText, closeButton, helpButton, databaseButton, noteSaveButton =
-    assert(load(editorSource:sub(titleBarStart, titleBarEnd - 1)
-    .. editorSource:sub(sharedInputStart, sharedInputEnd - 1)
-    .. editorSource:sub(nameInputStart, nameInputEnd - 1)
-    .. editorSource:sub(noteEditorStart, noteEditorEnd - 1)
-    .. editorSource:sub(titleHelpStart, titleHelpEnd - 1)
-    .. editorSource:sub(titleDatabaseStart, menuModeStart - 1)
-    .. editorSource:sub(saveButtonStart, saveButtonEnd - 1)
-    .. editorSource:sub(menuModeStart, menuModeEnd - 1)
-    .. "\nreturn menuModeToggle, titleBar, titleText, closeButton, helpIcon, openDatabaseButton, saveNoteButton", "note editor inputs", "t", env))()
+local modeToggle, titleBar, titleText, closeButton, helpButton, databaseButton, noteSaveButton,
+    noteClearButton, simpleContainer, simpleButtons, relationCard =
+    assert(load(editorSource:sub(titleBarStart, titleHelpEnd - 1)
+    .. editorSource:sub(saveButtonStart, menuModeEnd - 1)
+    .. "\nreturn menuModeToggle, titleBar, titleText, closeButton, helpIcon, openDatabaseButton, saveNoteButton,"
+    .. " clearNoteButton, simpleContainer, simpleButtons, relationCard", "note editor inputs", "t", env))()
 for _, button in ipairs({ closeButton, helpButton, databaseButton }) do
     assert(button.parent == titleBar and button:GetWidth() == 24 and button:GetHeight() == 24
         and button.point[1] == "RIGHT" and button.point[5] == 0,
@@ -455,6 +473,10 @@ end
 assert(closeButton.point[2] == titleBar and helpButton.point[2] == closeButton and databaseButton.point[2] == helpButton)
 assert(titleText.point[1] == "RIGHT" and titleText.point[2] == databaseButton and titleText.point[4] < 0,
     "the title ends before the toolbar buttons")
+assert(noteSaveButton.point[1] == "TOPRIGHT" and noteClearButton.point[1] == "TOPLEFT"
+    and noteSaveButton.point[2] == relationCard and noteClearButton.point[2] == relationCard
+    and noteSaveButton:GetWidth() + noteClearButton:GetWidth() + 8 == env.EDITOR_FIELD_WIDTH,
+    "advanced actions align to the rating card with an eight-pixel gap")
 local noteBox = env.iWRNoteInput
 local noteViewport = noteBox:GetParent()
 local noteField = noteViewport:GetParent()
@@ -464,6 +486,8 @@ local nameBox, nameField, caret, nameCaret = env.iWRNameInput
 assert(modeToggle.point[1] == "BOTTOMRIGHT" and modeToggle.point[2] == nameBox.point[2]
     and modeToggle.point[3] == "TOPRIGHT" and modeToggle.point[5] == 6,
     "the Simple / Advanced toggle anchors above the player name row with a fixed gap")
+assert(noteField:GetWidth() == nameBox:GetWidth() and noteBox:GetWidth() == noteField:GetWidth() - 22,
+    "the name and note fields align and keep room for the scrollbar")
 for _, item in ipairs(widgets) do
     if item.allPointsTarget == nameBox then nameField = item end
     if item.kind == "Texture" and item:GetWidth() == 2 then
@@ -484,9 +508,16 @@ end
 nameBox:SetFocus()
 assert(nameBox:GetText() == "" and nameCaret:IsShown() and nameField.borderColor[1] == 1,
     "the name placeholder clears and the name field uses the same focused appearance")
+nameBox:OnCursorChanged(0, -6, 2, 14)
+assert(nameCaret.point[1] == "LEFT" and nameCaret.point[3] == "LEFT" and nameCaret.point[5] == 0,
+    "the name caret is vertically centered even when the cursor event sits below the top inset")
+nameBox.cursorPosition = 3
+nameBox:OnCursorChanged(20, -6, 2, 14)
+assert(nameCaret.point[4] == 29 and nameCaret.point[5] == 0 and nameCaret:GetHeight() == 14,
+    "typing moves the centered caret horizontally and keeps its line height")
 nameBox.text = "Matched"
 nameBox:OnTextChanged(true)
-assert(nameBox.iWRAutocomplete:IsShown() and nameBox.iWRAutocomplete:GetParent() == env.menuContent
+assert(nameBox.iWRAutocomplete:IsShown() and nameBox.iWRAutocomplete:GetParent() == nameBox:GetParent()
     and nameBox.template == "InputBoxTemplate", "the real Group Log provider shows suggestions on the original input surface")
 nameBox:OnEnterPressed()
 assert(nameBox:GetText() == "Matched Player" and not nameCaret:IsShown() and caretTimer.cancelled,
@@ -560,12 +591,25 @@ assert(noteField:GetHeight() == 26 and env.iWRPanel:GetHeight() == 335 and not s
     "the empty editor starts at one line without a scrollbar")
 noteBox:SetText(string.rep("a", 29))
 assert(noteField:GetHeight() == 40 and env.iWRPanel:GetHeight() == 349, "a wrapped line grows the field and the panel")
-env.iWRSettings.SimpleMenu = true
-addon.UpdateMenuMode()
-assert(noteField:GetHeight() == 40 and env.iWRPanel:GetHeight() == 366, "simple mode keeps the extra note height")
-env.iWRSettings.SimpleMenu = false
-addon.UpdateMenuMode()
+local draftName, editorText = nameBox:GetText(), noteBox:GetText()
+modeToggle.buttons[1]:OnClick()
+assert(env.iWRSettings.SimpleMenu and modeToggle.buttons[1].iWRActive and not modeToggle.buttons[2].iWRActive
+    and noteField:GetHeight() == 40 and env.iWRPanel:GetHeight() == 311,
+    "the Simple segment selects quick ratings and keeps the extra note height")
+assert(simpleContainer:IsShown() and #simpleButtons == 5 and not noteSaveButton:IsShown(),
+    "Simple shows five quick actions in place of the Advanced footer")
+for index, button in ipairs(simpleButtons) do
+    local left = button.point[4] + simpleContainer:GetWidth() / 2 - button:GetWidth() / 2
+    assert(left >= 0 and left + button:GetWidth() <= simpleContainer:GetWidth()
+        and button.label.parent == button and button.label:GetWidth() < button:GetWidth(),
+        "rating tile " .. index .. " and its caption fit inside the aligned row")
+end
+modeToggle.buttons[2]:OnClick()
+assert(not env.iWRSettings.SimpleMenu and modeToggle.buttons[2].iWRActive
+    and noteSaveButton:IsShown() and not simpleContainer:IsShown(),
+    "the Advanced segment restores the footer actions")
 assert(env.iWRPanel:GetHeight() == 349, "advanced mode restores its base height without shrinking the note")
+assert(nameBox:GetText() == draftName and noteBox:GetText() == editorText, "switching modes preserves both draft fields")
 noteBox:SetText("First line\nSecond line\nThird line")
 assert(noteField:GetHeight() == 54, "manual line breaks expand the field too")
 local draftText = string.rep("Unfinished note.\n", 36)

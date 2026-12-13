@@ -5,7 +5,8 @@ local function read(path)
     return source
 end
 local source, options, main = read("iWillRemember_iWRFunctions.lua"), read("iWillRemember_OptionsPanel.lua"), read("iWillRemember_Main.lua")
-local addon = { SettingsDefault = { GoodLevels = 3, BadLevels = 2 }, Theme = { gold = { 1, 0.6, 0.1, 1 }, goldSoft = { 1, 0.7, 0.2, 1 } } }
+local theme = assert(load("return " .. assert(source:match("iWR%.Theme%s*=%s*iWR%.Theme or (%b{})"))))()
+local addon = { SettingsDefault = { GoodLevels = 3, BadLevels = 2 }, Theme = theme }
 local env = setmetatable({ iWR = addon, iWRSettings = { GoodLevels = 3, BadLevels = 2, LevelColors = {} } }, { __index = _G })
 env._G = env
 env.unpack = table.unpack
@@ -64,7 +65,7 @@ for _, hover in ipairs({ false, true }) do
     paint(button, true); equal(button.iWRButtonBackdrop.color, 0.2, 0.4, 0.8)
 end
 
--- Blizzard resets backdrop colors when the Settings skin replaces its texture.
+-- The Settings skin uses the same normal, destructive and rating colors.
 local activeMethod = assert(source:match("(function iWR:SetButtonActive%b().-\nend)"))
 assert(load("local setButtonVisual = ...\n" .. activeMethod, "button active", "t", env))(paint)
 function addon:StyleButton(control, destructive)
@@ -77,8 +78,8 @@ local styleSettings = assert(load("local SETTINGS_BACKDROP = {}\n" .. settingsSt
     "settings button tint", "t", env))()
 local settingsButton = widget()
 styleSettings(settingsButton)
-equal(settingsButton.iWRButtonBackdrop.backgroundColor, 0.035, 0.030, 0.022)
-equal(settingsButton.iWRButtonBackdrop.color, 0.52, 0.38, 0.17)
+equal(settingsButton.iWRButtonBackdrop.backgroundColor, table.unpack(theme.control))
+equal(settingsButton.iWRButtonBackdrop.color, table.unpack(theme.controlBorder))
 local dangerButton = widget()
 styleSettings(dangerButton, true)
 equal(dangerButton.iWRButtonBackdrop.backgroundColor, 0.16, 0.035, 0.025)

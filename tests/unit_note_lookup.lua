@@ -239,6 +239,7 @@ function addon:CreateiWRStyleFrame(parent, width, height)
     return frame
 end
 addon.StyleSettingsScroll, addon.StyleSurface, addon.StyleButton = noop, noop, noop
+function addon:CreatePanelCloseButton() return widget() end
 addon.Colors.Default, addon.Colors.Green = "", ""
 local detailKey = "Example-Otherrealm"
 env.iWRDatabase[detailKey][1] = longNote
