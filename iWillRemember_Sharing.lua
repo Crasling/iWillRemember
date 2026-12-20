@@ -447,6 +447,15 @@ function iWR:RefreshSharingStatus()
     for _, contact in ipairs(contacts) do self:ConnectSharingPeer(contact, true, "Refresh status") end
 end
 function iWR:SyncWhitelistAutomatically()
+    self:PruneSharingPresence()
+    if self.PruneGroupFinderCache then self:PruneGroupFinderCache() end
+    for id in pairs(incoming) do getIncomingTransfer(id) end
+    for id, receipts in pairs(completed) do
+        for transferID, receipt in pairs(receipts) do
+            if now() - receipt.at >= 3600 then receipts[transferID] = nil end
+        end
+        if not next(receipts) then completed[id] = nil end
+    end
     if not enabled() then return end
     if C_ChatInfo.InChatMessagingLockdown and self:SharingCall(C_ChatInfo.InChatMessagingLockdown) ~= false then return end
     for _, contact in ipairs(iWRSettings.SyncList or {}) do
@@ -472,12 +481,16 @@ function iWR:SendNewDBUpdateToWhitelist()
     if not enabled() then return end
     local ok, success, data = pcall(self.Deserialize, self, self.Cache.Data)
     if not ok or not success or type(data) ~= "table" then return end
+    -- Pending snapshots are immutable. Each peer owns its queue, but the
+    -- serialized note data can be shared until the queue is sent or replaced.
+    local snapshots = {}
+    for id, entry in pairs(data) do
+        local shared = shareable(entry)
+        if shared then snapshots[id] = shared end
+    end
     for _, contact in ipairs(iWRSettings.SyncList or {}) do
         local peer = peerFor(contact.name)
-        for id, entry in pairs(data) do
-            local shared = shareable(entry)
-            if shared then peer.notes[id] = CopyTable(shared) end
-        end
+        for id, entry in pairs(snapshots) do peer.notes[id] = entry end
         self:ConnectSharingPeer(contact, false)
     end
 end

@@ -25,7 +25,6 @@ local minimapButton = LDBroker:NewDataObject("iWillRemember", {
     OnClick = function(self, button)
         if button == "LeftButton" and IsShiftKeyDown() then
             iWR:DatabaseToggle()
-            iWR:PopulateDatabase()
             iWR:MenuClose()
         elseif button == "LeftButton" then
             iWR:MenuToggle()

@@ -3,6 +3,7 @@
 local known, checks, whoQueue = {}, {}, {}
 local whoActive, nextWhoAt, rosterAt, groupRosterAt = nil, 0, -100, -100
 local MAX_CONTACTS, PRESENCE_TTL = 100, 20
+local SUGGESTION_TTL, lastPruneAt = 300, -300
 
 local function now() return GetTime() end
 local function safe(callback, ...) return iWR:SharingCall(callback, ...) end
@@ -120,7 +121,17 @@ local function refreshSharingGroup(addon)
     end
 end
 
+function iWR:PruneSharingPresence()
+    local time = now()
+    if time - lastPruneAt < 30 then return end
+    lastPruneAt = time
+    for id, entry in pairs(known) do
+        if time - entry.at >= SUGGESTION_TTL then known[id] = nil end
+    end
+end
+
 function iWR:RefreshSharingRoster(groupOnly)
+    self:PruneSharingPresence()
     local time = now()
     if time - groupRosterAt >= 2 then
         groupRosterAt = time
@@ -169,7 +180,7 @@ function iWR:GetSharingSuggestions()
             values[#values + 1] = { value = name, label = name }
         end
     end
-    for _, entry in pairs(known) do if now() - entry.at < 300 then add(entry.name) end end
+    for _, entry in pairs(known) do if now() - entry.at < SUGGESTION_TTL then add(entry.name) end end
     for _, entry in ipairs(iWRMemory.GroupLog or {}) do add(entry.name) end
     for _, entry in pairs(iWRDatabase) do add(StripColorCodes(entry[4] or "")) end
     table.sort(values, function(a, b) return a.value < b.value end)
@@ -190,6 +201,7 @@ end
 function iWR:ResetSharingPresence()
     known, checks, whoQueue, whoActive, rosterAt, nextWhoAt = {}, {}, {}, nil, -100, 0
     groupRosterAt = -100
+    lastPruneAt = -300
     self.sharingWhoScheduled = nil
 end
 

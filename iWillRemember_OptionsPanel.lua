@@ -520,7 +520,14 @@ local iconPickerFrame = nil
 local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     if iconPickerFrame then
         iconPickerFrame:Hide()
-        iconPickerFrame = nil
+        iconPickerFrame.typeIndex = typeIndex
+        iconPickerFrame.previewTexture = previewTexture
+        iconPickerFrame.onChanged = onChanged
+        iconPickerFrame.manualBox:SetText("")
+        iconPickerFrame:ClearAllPoints()
+        iconPickerFrame:SetPoint("CENTER", UIParent, "CENTER")
+        iconPickerFrame:Show()
+        return
     end
 
     -- Calculate dynamic size based on icon count
@@ -545,6 +552,17 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     popup:SetScript("OnMouseUp", function(self) self:StopMovingOrSizing() end)
     popup:RegisterForDrag("LeftButton")
     iconPickerFrame = popup
+    popup.typeIndex = typeIndex
+    popup.previewTexture = previewTexture
+    popup.onChanged = onChanged
+
+    local function ApplyIcon(path)
+        if not iWRSettings.CustomIcons then iWRSettings.CustomIcons = {} end
+        iWRSettings.CustomIcons[popup.typeIndex] = path
+        if popup.previewTexture then popup.previewTexture:SetTexture(path) end
+        if popup.onChanged then popup.onChanged() end
+        popup:Hide()
+    end
 
     -- Title bar
     local pTitleBar = CreateFrame("Frame", nil, popup, "BackdropTemplate")
@@ -557,7 +575,7 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     pTitle:SetPoint("LEFT", pTitleBar, "LEFT", 12, 0)
     pTitle:SetText(L["SelectIcon"])
 
-    local pClose = iWR:CreatePanelCloseButton(pTitleBar, function() popup:Hide(); iconPickerFrame = nil end)
+    local pClose = iWR:CreatePanelCloseButton(pTitleBar, function() popup:Hide() end)
     pClose:SetPoint("RIGHT", -5, 0)
 
     -- Icon grid
@@ -586,14 +604,7 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
         border:SetColorTexture(unpack(iWR.Theme.border))
 
         btn:SetScript("OnClick", function()
-            if not iWRSettings.CustomIcons then iWRSettings.CustomIcons = {} end
-            iWRSettings.CustomIcons[typeIndex] = path
-            if previewTexture then
-                previewTexture:SetTexture(path)
-            end
-            if onChanged then onChanged() end
-            popup:Hide()
-            iconPickerFrame = nil
+            ApplyIcon(path)
         end)
 
         btn:SetScript("OnEnter", function(self)
@@ -610,6 +621,11 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     local inputY = startY - gridHeight - 10
 
     local manualBox = CreateFrame("EditBox", nil, popup, "InputBoxTemplate")
+    popup.manualBox = manualBox
+    popup:SetScript("OnHide", function(self)
+        self.manualBox:ClearFocus()
+        self.typeIndex, self.previewTexture, self.onChanged = nil, nil, nil
+    end)
     iWR:StyleEditBox(manualBox)
     manualBox:SetSize(gridWidth - 50, 22)
     manualBox:SetPoint("TOPLEFT", popup, "TOPLEFT", margin + 2, inputY)
@@ -625,14 +641,7 @@ local function ShowIconPicker(typeIndex, previewTexture, onChanged)
     manualBtn:SetScript("OnClick", function()
         local path = manualBox:GetText()
         if path and path ~= "" then
-            if not iWRSettings.CustomIcons then iWRSettings.CustomIcons = {} end
-            iWRSettings.CustomIcons[typeIndex] = path
-            if previewTexture then
-                previewTexture:SetTexture(path)
-            end
-            if onChanged then onChanged() end
-            popup:Hide()
-            iconPickerFrame = nil
+            ApplyIcon(path)
         end
     end)
 
@@ -1451,13 +1460,9 @@ function iWR:CreateOptionsPanel()
     -- │                    Customize Tab Content                       │
     -- ╰───────────────────────────────────────────────────────────────╯
 
-    -- Container for all dynamically built customize rows
-    local customizeDynamicFrame = CreateFrame("Frame", nil, customizeContent)
-    customizeDynamicFrame:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 0, 0)
-    customizeDynamicFrame:SetPoint("TOPRIGHT", customizeContent, "TOPRIGHT", 0, 0)
-    customizeDynamicFrame:SetHeight(1) -- will be resized
-
-    local customizeRows = {} -- track all dynamic frames for cleanup
+    local customizeWidgets = {}
+    local appearanceRows, labelRows = {}, {}
+    local activeLevels = {}
     local iconPreviewTextures = {}
     local iconRowLabels = {}
     local labelEditBoxes = {}
@@ -1500,12 +1505,12 @@ function iWR:CreateOptionsPanel()
     end
 
     local function BuildCustomizeContent()
-        -- Clean up previous dynamic content
-        for _, frame in ipairs(customizeRows) do
-            frame:Hide()
-            frame:SetParent(nil)
+        -- Reuse rows for every rating that has been displayed.
+        for _, row in pairs(appearanceRows) do row.frame:Hide() end
+        for _, row in pairs(labelRows) do
+            row.edit:Hide()
+            row.label:Hide()
         end
-        wipe(customizeRows)
         wipe(iconPreviewTextures)
         wipe(iconRowLabels)
         wipe(labelEditBoxes)
@@ -1514,59 +1519,72 @@ function iWR:CreateOptionsPanel()
         local y = -10
 
         -- Customize info text
-        local customizeInfo = customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        local customizeInfo = customizeWidgets.info or customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        customizeWidgets.info = customizeInfo
+        customizeInfo:ClearAllPoints()
         customizeInfo:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
         customizeInfo:SetWidth(500)
         customizeInfo:SetJustifyH("LEFT")
         customizeInfo:SetText(L["DescCustomizeInfo"])
-        customizeRows[#customizeRows + 1] = customizeInfo
         y = y - (customizeInfo:GetStringHeight() + 8)
 
         -- ── Relation Levels Section ──
-        local levelsHeader
-        levelsHeader, y = CreateSectionHeader(customizeContent, L["RelationLevelsHeader"], y)
-        customizeRows[#customizeRows + 1] = levelsHeader
+        if not customizeWidgets.levelsHeader then
+            customizeWidgets.levelsHeader = CreateSectionHeader(customizeContent, L["RelationLevelsHeader"], y)
+        end
+        customizeWidgets.levelsHeader:ClearAllPoints()
+        customizeWidgets.levelsHeader:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 10, y)
+        customizeWidgets.levelsHeader:SetPoint("TOPRIGHT", customizeContent, "TOPRIGHT", -10, y)
+        y = y - 34
 
-        local levelsDesc = customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        local levelsDesc = customizeWidgets.levelsDesc or customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        customizeWidgets.levelsDesc = levelsDesc
+        levelsDesc:ClearAllPoints()
         levelsDesc:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
         levelsDesc:SetWidth(500)
         levelsDesc:SetJustifyH("LEFT")
         levelsDesc:SetText(L["DescRelationLevels"] or "|cFF808080Set the number of positive and negative relation levels. The base levels (Superior, Respected, Liked, Disliked, Hated) are always present.|r")
-        customizeRows[#customizeRows + 1] = levelsDesc
         y = y - (levelsDesc:GetStringHeight() + 8)
 
         -- Level count dropdowns row
-        local levelRow = CreateFrame("Frame", nil, customizeContent)
-        levelRow:SetSize(500, 30)
-        levelRow:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
-        customizeRows[#customizeRows + 1] = levelRow
+        local levelRow = customizeWidgets.levelRow
+        if not levelRow then
+            levelRow = CreateFrame("Frame", nil, customizeContent)
+            customizeWidgets.levelRow = levelRow
+            levelRow:SetSize(500, 30)
+            levelRow:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
 
-        local goodLabel = levelRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        goodLabel:SetPoint("LEFT", levelRow, "LEFT", 0, 0)
-        goodLabel:SetText(L["GoodLevels"] or "Positive Levels")
+            local goodLabel = levelRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            goodLabel:SetPoint("LEFT", levelRow, "LEFT", 0, 0)
+            goodLabel:SetText(L["GoodLevels"] or "Positive Levels")
 
-        local function UpdateLevelCount(setting, value)
-            iWRSettings[setting] = value
-            BuildCustomizeContent()
-            if iWR.RebuildSliderTicks then iWR.RebuildSliderTicks() end
-            if iWR.UpdateMenuMode then iWR.UpdateMenuMode() end
+            local function UpdateLevelCount(setting, value)
+                iWRSettings[setting] = value
+                BuildCustomizeContent()
+                if iWR.RebuildSliderTicks then iWR.RebuildSliderTicks() end
+                if iWR.UpdateMenuMode then iWR.UpdateMenuMode() end
+            end
+            local goodDropdown = CreateSettingsDropdown(levelRow, 64,
+                function() return {3, 4, 5, 6, 7, 8, 9, 10} end,
+                function() return iWRSettings.GoodLevels or iWR.SettingsDefault.GoodLevels end,
+                function(value) UpdateLevelCount("GoodLevels", value) end)
+            goodDropdown:SetPoint("LEFT", goodLabel, "RIGHT", 12, 0)
+            levelRow.goodDropdown = goodDropdown
+
+            local badLabel = levelRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            badLabel:SetPoint("LEFT", levelRow, "LEFT", 280, 0)
+            badLabel:SetText(L["BadLevels"] or "Negative Levels")
+            local badDropdown = CreateSettingsDropdown(levelRow, 64,
+                function() return {2, 3, 4, 5, 6, 7, 8, 9, 10} end,
+                function() return iWRSettings.BadLevels or iWR.SettingsDefault.BadLevels end,
+                function(value) UpdateLevelCount("BadLevels", value) end)
+            badDropdown:SetPoint("LEFT", badLabel, "RIGHT", 12, 0)
+            levelRow.badDropdown = badDropdown
         end
-        local goodDropdown = CreateSettingsDropdown(levelRow, 64,
-            function() return {3, 4, 5, 6, 7, 8, 9, 10} end,
-            function() return iWRSettings.GoodLevels or iWR.SettingsDefault.GoodLevels end,
-            function(value) UpdateLevelCount("GoodLevels", value) end)
-        goodDropdown:SetPoint("LEFT", goodLabel, "RIGHT", 12, 0)
-        customizeRows[#customizeRows + 1] = goodDropdown.menu
-
-        local badLabel = levelRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        badLabel:SetPoint("LEFT", levelRow, "LEFT", 280, 0)
-        badLabel:SetText(L["BadLevels"] or "Negative Levels")
-        local badDropdown = CreateSettingsDropdown(levelRow, 64,
-            function() return {2, 3, 4, 5, 6, 7, 8, 9, 10} end,
-            function() return iWRSettings.BadLevels or iWR.SettingsDefault.BadLevels end,
-            function(value) UpdateLevelCount("BadLevels", value) end)
-        badDropdown:SetPoint("LEFT", badLabel, "RIGHT", 12, 0)
-        customizeRows[#customizeRows + 1] = badDropdown.menu
+        levelRow:ClearAllPoints()
+        levelRow:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
+        levelRow.goodDropdown:Refresh()
+        levelRow.badDropdown:Refresh()
 
         y = y - 40
 
@@ -1575,7 +1593,7 @@ function iWR:CreateOptionsPanel()
         local badLevels  = iWRSettings.BadLevels  or iWR.SettingsDefault.BadLevels
 
         local posKeys, negKeys = iWR.GetLevelKeys(goodLevels, badLevels)
-        local activeLevels = {}
+        wipe(activeLevels)
         for _, key in ipairs(posKeys) do
             activeLevels[#activeLevels + 1] = key
         end
@@ -1585,133 +1603,154 @@ function iWR:CreateOptionsPanel()
 
         -- ── Custom Icons Section ──
         y = y - 4
-        local iconHeader
-        iconHeader, y = CreateSectionHeader(customizeContent, iWR.Colors.iWR .. L["LevelAppearanceHeader"], y)
-        customizeRows[#customizeRows + 1] = iconHeader
+        if not customizeWidgets.iconHeader then
+            customizeWidgets.iconHeader = CreateSectionHeader(customizeContent, iWR.Colors.iWR .. L["LevelAppearanceHeader"], y)
+        end
+        customizeWidgets.iconHeader:ClearAllPoints()
+        customizeWidgets.iconHeader:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 10, y)
+        customizeWidgets.iconHeader:SetPoint("TOPRIGHT", customizeContent, "TOPRIGHT", -10, y)
+        y = y - 34
 
-        local iconDesc = customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        local iconDesc = customizeWidgets.iconDesc or customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        customizeWidgets.iconDesc = iconDesc
+        iconDesc:ClearAllPoints()
         iconDesc:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
         iconDesc:SetWidth(500)
         iconDesc:SetJustifyH("LEFT")
         iconDesc:SetText(L["LevelColorsDesc"])
-        customizeRows[#customizeRows + 1] = iconDesc
         y = y - (iconDesc:GetStringHeight() + 8)
 
-        local appearanceHeaders = CreateFrame("Frame", nil, customizeContent)
-        appearanceHeaders:SetSize(contentWidth - 40, 22)
-        appearanceHeaders:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
-        customizeRows[#customizeRows + 1] = appearanceHeaders
-        for _, column in ipairs({ {L["AppearanceRating"], 12}, {L["AppearanceIcon"], 210}, {L["AppearanceColor"], 366} }) do
-            local heading = appearanceHeaders:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            heading:SetPoint("LEFT", column[2], 0)
-            heading:SetText(column[1])
+        if not customizeWidgets.appearanceHeaders then
+            local appearanceHeaders = CreateFrame("Frame", nil, customizeContent)
+            customizeWidgets.appearanceHeaders = appearanceHeaders
+            appearanceHeaders:SetSize(contentWidth - 40, 22)
+            appearanceHeaders:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
+            for _, column in ipairs({ {L["AppearanceRating"], 12}, {L["AppearanceIcon"], 210}, {L["AppearanceColor"], 366} }) do
+                local heading = appearanceHeaders:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                heading:SetPoint("LEFT", column[2], 0)
+                heading:SetText(column[1])
+            end
         end
+        customizeWidgets.appearanceHeaders:ClearAllPoints()
+        customizeWidgets.appearanceHeaders:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
         y = y - 24
 
         for index, key in ipairs(activeLevels) do
-            local rowFrame = CreateFrame("Frame", nil, customizeContent)
-            rowFrame:SetSize(contentWidth - 40, 54)
-            rowFrame:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
-            local background = rowFrame:CreateTexture(nil, "BACKGROUND")
-            background:SetAllPoints()
-            if index % 2 == 0 then background:SetColorTexture(0.055, 0.045, 0.030, 0.85)
-            else background:SetColorTexture(0.030, 0.027, 0.022, 0.85) end
-            local divider = rowFrame:CreateTexture(nil, "BORDER")
-            divider:SetHeight(1)
-            divider:SetPoint("BOTTOMLEFT")
-            divider:SetPoint("BOTTOMRIGHT")
-            divider:SetColorTexture(0.32, 0.25, 0.14, 0.5)
-            customizeRows[#customizeRows + 1] = rowFrame
+            local row = appearanceRows[key]
+            if not row then
+                local rowFrame = CreateFrame("Frame", nil, customizeContent)
+                rowFrame:SetSize(contentWidth - 40, 54)
+                rowFrame:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
+                local background = rowFrame:CreateTexture(nil, "BACKGROUND")
+                background:SetAllPoints()
+                local divider = rowFrame:CreateTexture(nil, "BORDER")
+                divider:SetHeight(1)
+                divider:SetPoint("BOTTOMLEFT")
+                divider:SetPoint("BOTTOMRIGHT")
+                divider:SetColorTexture(0.32, 0.25, 0.14, 0.5)
 
-            local iconButton = CreateFrame("Button", nil, rowFrame)
-            iconButton:SetSize(36, 36)
-            iconButton:SetPoint("LEFT", 10, 0)
-            iconButton:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-            local preview = iconButton:CreateTexture(nil, "ARTWORK")
-            preview:SetSize(32, 32)
-            preview:SetPoint("CENTER")
-            local currentIcon = iWR:GetIcon(key) or iWR.Icons[key]
-            if currentIcon then preview:SetTexture(currentIcon) end
-            iconPreviewTextures[key] = preview
+                local iconButton = CreateFrame("Button", nil, rowFrame)
+                iconButton:SetSize(36, 36)
+                iconButton:SetPoint("LEFT", 10, 0)
+                iconButton:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+                local preview = iconButton:CreateTexture(nil, "ARTWORK")
+                preview:SetSize(32, 32)
+                preview:SetPoint("CENTER")
 
-            -- Label (colored by rating type)
-            local typeColor = iWR.Colors[key] or "|cFFFFFFFF"
-            local typeName = iWR:GetTypeName(key)
-            local sign = key > 0 and "+" or ""
-            local label = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            label:SetPoint("TOPLEFT", 60, -9)
-            label:SetWidth(138)
-            label:SetJustifyH("LEFT")
-            label:SetWordWrap(false)
-            label:SetText(typeColor .. typeName .. "|r")
-            iconRowLabels[key] = label
-            local rating = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            rating:SetPoint("TOPLEFT", 60, -30)
-            rating:SetText(sign .. key)
+                -- Label (colored by rating type)
+                local sign = key > 0 and "+" or ""
+                local label = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                label:SetPoint("TOPLEFT", 60, -9)
+                label:SetWidth(138)
+                label:SetJustifyH("LEFT")
+                label:SetWordWrap(false)
+                local rating = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                rating:SetPoint("TOPLEFT", 60, -30)
+                rating:SetText(sign .. key)
 
-            local changeBtn = CreateFrame("Button", nil, rowFrame, "UIPanelButtonTemplate")
-            StyleSettingsButton(changeBtn)
-            changeBtn:SetSize(88, 26)
-            changeBtn:SetPoint("LEFT", rowFrame, "LEFT", 210, 0)
-            changeBtn:SetText(L["ChangeIcon"] or "Change")
-            local function chooseIcon() ShowIconPicker(key, preview, RefreshLevelColorButtons) end
-            changeBtn:SetScript("OnClick", chooseIcon)
-            iconButton:SetScript("OnClick", chooseIcon)
+                local changeBtn = CreateFrame("Button", nil, rowFrame, "UIPanelButtonTemplate")
+                StyleSettingsButton(changeBtn)
+                changeBtn:SetSize(88, 26)
+                changeBtn:SetPoint("LEFT", rowFrame, "LEFT", 210, 0)
+                changeBtn:SetText(L["ChangeIcon"] or "Change")
+                local function chooseIcon() ShowIconPicker(key, preview, RefreshLevelColorButtons) end
+                changeBtn:SetScript("OnClick", chooseIcon)
+                iconButton:SetScript("OnClick", chooseIcon)
 
-            local resetIconBtn = CreateAppearanceReset(rowFrame, L["AppearanceResetIconHint"], function()
-                if iWRSettings.CustomIcons then
-                    iWRSettings.CustomIcons[key] = nil
-                end
-                local defaultIcon = iWR.Icons[key]
-                if defaultIcon then preview:SetTexture(defaultIcon) end
-                RefreshLevelColorButtons()
-            end)
-            resetIconBtn:SetPoint("LEFT", changeBtn, "RIGHT", 6, 0)
+                local resetIconBtn = CreateAppearanceReset(rowFrame, L["AppearanceResetIconHint"], function()
+                    if iWRSettings.CustomIcons then
+                        iWRSettings.CustomIcons[key] = nil
+                    end
+                    local defaultIcon = iWR.Icons[key]
+                    if defaultIcon then preview:SetTexture(defaultIcon) end
+                    RefreshLevelColorButtons()
+                end)
+                resetIconBtn:SetPoint("LEFT", changeBtn, "RIGHT", 6, 0)
 
-            local selectedLevel = key
-            local colorBtn = CreateFrame("Button", nil, rowFrame, "UIPanelButtonTemplate")
-            StyleSettingsButton(colorBtn)
-            colorBtn:SetSize(90, 26)
-            colorBtn:SetPoint("LEFT", rowFrame, "LEFT", 366, 0)
-            colorBtn:SetText(L["AppearanceChooseColor"])
-            local colorText = colorBtn:GetFontString()
-            colorText:ClearAllPoints()
-            colorText:SetPoint("LEFT", 33, 0)
-            colorText:SetPoint("RIGHT", -5, 0)
-            colorText:SetJustifyH("LEFT")
-            local swatch = colorBtn:CreateTexture(nil, "OVERLAY")
-            swatch:SetSize(18, 16)
-            swatch:SetPoint("LEFT", 8, 0)
-            colorBtn:SetScript("OnClick", function() ShowLevelColorPicker(selectedLevel) end)
-            colorBtn:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(L["LevelColorHint"], 1, 1, 1, 1, true)
-                GameTooltip:Show()
-            end)
-            colorBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                local selectedLevel = key
+                local colorBtn = CreateFrame("Button", nil, rowFrame, "UIPanelButtonTemplate")
+                StyleSettingsButton(colorBtn)
+                colorBtn:SetSize(90, 26)
+                colorBtn:SetPoint("LEFT", rowFrame, "LEFT", 366, 0)
+                colorBtn:SetText(L["AppearanceChooseColor"])
+                local colorText = colorBtn:GetFontString()
+                colorText:ClearAllPoints()
+                colorText:SetPoint("LEFT", 33, 0)
+                colorText:SetPoint("RIGHT", -5, 0)
+                colorText:SetJustifyH("LEFT")
+                local swatch = colorBtn:CreateTexture(nil, "OVERLAY")
+                swatch:SetSize(18, 16)
+                swatch:SetPoint("LEFT", 8, 0)
+                colorBtn:SetScript("OnClick", function() ShowLevelColorPicker(selectedLevel) end)
+                colorBtn:SetScript("OnEnter", function(self)
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(L["LevelColorHint"], 1, 1, 1, 1, true)
+                    GameTooltip:Show()
+                end)
+                colorBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-            local resetColorBtn = CreateAppearanceReset(rowFrame, L["AppearanceResetColorHint"], function()
-                iWR:SetLevelColor(selectedLevel)
-                RefreshLevelColorButtons()
-            end)
-            resetColorBtn:SetPoint("LEFT", colorBtn, "RIGHT", 6, 0)
-            colorButtons[selectedLevel] = { color = colorBtn, reset = resetColorBtn, swatch = swatch, iconReset = resetIconBtn }
+                local resetColorBtn = CreateAppearanceReset(rowFrame, L["AppearanceResetColorHint"], function()
+                    iWR:SetLevelColor(selectedLevel)
+                    RefreshLevelColorButtons()
+                end)
+                resetColorBtn:SetPoint("LEFT", colorBtn, "RIGHT", 6, 0)
+                row = { frame = rowFrame, background = background, preview = preview, label = label,
+                    colors = { color = colorBtn, reset = resetColorBtn, swatch = swatch, iconReset = resetIconBtn } }
+                appearanceRows[key] = row
+            end
+            row.frame:ClearAllPoints()
+            row.frame:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
+            row.frame:Show()
+            if index % 2 == 0 then row.background:SetColorTexture(0.055, 0.045, 0.030, 0.85)
+            else row.background:SetColorTexture(0.030, 0.027, 0.022, 0.85) end
+            row.preview:SetTexture(iWR:GetIcon(key) or iWR.Icons[key])
+            row.label:SetText((iWR.Colors[key] or "|cFFFFFFFF") .. iWR:GetTypeName(key) .. "|r")
+            iconPreviewTextures[key] = row.preview
+            iconRowLabels[key] = row.label
+            colorButtons[key] = row.colors
 
             y = y - 55
         end
 
         -- ── Button Labels Section ──
         y = y - 8
-        local labelsHeader
-        labelsHeader, y = CreateSectionHeader(customizeContent, L["ButtonLabelsSettings"], y)
-        customizeRows[#customizeRows + 1] = labelsHeader
+        local labelsHeader = customizeWidgets.labelsHeader
+        if not labelsHeader then
+            labelsHeader = CreateSectionHeader(customizeContent, L["ButtonLabelsSettings"], y)
+            customizeWidgets.labelsHeader = labelsHeader
+        end
+        labelsHeader:ClearAllPoints()
+        labelsHeader:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 10, y)
+        labelsHeader:SetPoint("TOPRIGHT", customizeContent, "TOPRIGHT", -10, y)
+        y = y - 34
 
-        local labelDesc = customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        local labelDesc = customizeWidgets.labelDesc or customizeContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        customizeWidgets.labelDesc = labelDesc
+        labelDesc:ClearAllPoints()
         labelDesc:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
         labelDesc:SetWidth(500)
         labelDesc:SetJustifyH("LEFT")
         labelDesc:SetText(L["DescButtonLabels"])
-        customizeRows[#customizeRows + 1] = labelDesc
         y = y - (labelDesc:GetStringHeight() + 8)
 
         for _, key in ipairs(activeLevels) do
@@ -1719,38 +1758,52 @@ function iWR:CreateOptionsPanel()
             local sign = key > 0 and "+" or ""
             local displayLabel = typeColor .. sign .. key .. ":|r"
 
-            local eb, labelStr, newY = CreateSettingsEditBox(customizeContent, displayLabel, y, 280,
-                function() return iWRSettings.ButtonLabels and iWRSettings.ButtonLabels[key] or iWR.Types[key] or "" end,
-                function(text)
-                    if not iWRSettings.ButtonLabels then iWRSettings.ButtonLabels = {} end
-                    if text == "" then text = iWR.Types[key] or "" end
-                    iWRSettings.ButtonLabels[key] = text
-                end)
-            labelEditBoxes[key] = eb
-            customizeRows[#customizeRows + 1] = eb
-            customizeRows[#customizeRows + 1] = labelStr
-            y = newY
+            local row = labelRows[key]
+            if not row then
+                local eb, labelStr = CreateSettingsEditBox(customizeContent, displayLabel, y, 280,
+                    function() return iWRSettings.ButtonLabels and iWRSettings.ButtonLabels[key] or iWR.Types[key] or "" end,
+                    function(text)
+                        if not iWRSettings.ButtonLabels then iWRSettings.ButtonLabels = {} end
+                        if text == "" then text = iWR.Types[key] or "" end
+                        iWRSettings.ButtonLabels[key] = text
+                    end)
+                row = { edit = eb, label = labelStr }
+                labelRows[key] = row
+            end
+            row.label:ClearAllPoints()
+            row.label:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 25, y)
+            row.label:SetText(displayLabel)
+            row.edit:SetText(iWRSettings.ButtonLabels and iWRSettings.ButtonLabels[key] or iWR.Types[key] or "")
+            row.label:Show()
+            row.edit:Show()
+            labelEditBoxes[key] = row.edit
+            y = y - 28
         end
 
         -- Reset Labels button
         y = y - 4
-        local resetLabelsBtn = CreateFrame("Button", nil, customizeContent, "UIPanelButtonTemplate")
-        StyleSettingsButton(resetLabelsBtn, true)
-        resetLabelsBtn:SetSize(200, 24)
+        local resetLabelsBtn = customizeWidgets.resetLabelsBtn
+        if not resetLabelsBtn then
+            resetLabelsBtn = CreateFrame("Button", nil, customizeContent, "UIPanelButtonTemplate")
+            customizeWidgets.resetLabelsBtn = resetLabelsBtn
+            StyleSettingsButton(resetLabelsBtn, true)
+            resetLabelsBtn:SetSize(200, 24)
+            resetLabelsBtn:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
+            resetLabelsBtn:SetText(L["ResetLabels"])
+            resetLabelsBtn:SetScript("OnClick", function()
+                for _, key in ipairs(activeLevels) do
+                    local defaultLabel = iWR.Types[key] or ""
+                    if iWRSettings.ButtonLabels then
+                        iWRSettings.ButtonLabels[key] = defaultLabel
+                    end
+                    if labelEditBoxes[key] then
+                        labelEditBoxes[key]:SetText(defaultLabel)
+                    end
+                end
+            end)
+        end
+        resetLabelsBtn:ClearAllPoints()
         resetLabelsBtn:SetPoint("TOPLEFT", customizeContent, "TOPLEFT", 20, y)
-        resetLabelsBtn:SetText(L["ResetLabels"])
-        resetLabelsBtn:SetScript("OnClick", function()
-            for _, key in ipairs(activeLevels) do
-                local defaultLabel = iWR.Types[key] or ""
-                if iWRSettings.ButtonLabels then
-                    iWRSettings.ButtonLabels[key] = defaultLabel
-                end
-                if labelEditBoxes[key] then
-                    labelEditBoxes[key]:SetText(defaultLabel)
-                end
-            end
-        end)
-        customizeRows[#customizeRows + 1] = resetLabelsBtn
         y = y - 34
 
         scrollChildren[4]:SetHeight(math.abs(y) + 20)
@@ -2018,13 +2071,8 @@ function iWR:CreateOptionsPanel()
 
     local translatorText = aboutContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     translatorText:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 25, y)
-    translatorText:SetText("|T" .. iWR.AddonPath .. "Images\\Locale\\ruRU.blp:16|t |cFFFFFF00ZamestoTV|r - " .. L["Russian"])
+    translatorText:SetText("|T" .. iWR.AddonPath .. "Images\\Locale\\ruRU.blp:16|t |cFFFFFF00ZamestoTV|r")
     y = y - 18
-
-    local aiNote = aboutContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    aiNote:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 25, y)
-    aiNote:SetText("|cFF808080" .. L["AITranslationNote"] .. "|r")
-    y = y - 22
 
     -- Developer Section
     y = y - 4

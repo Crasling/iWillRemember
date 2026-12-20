@@ -5,7 +5,7 @@ local env, addon = state.env, state.addon
 local file = assert(io.open("iWillRemember_iWRFunctions.lua", "rb"))
 local source = file:read("*a"):gsub("\r\n", "\n")
 file:close()
-for _, method in ipairs({ "AddNoteToGameTooltip", "AddNoteToTooltip", "GetPlainNoteText", "GetNotePreview", "ShowDetailWindow",
+for _, method in ipairs({ "AddNoteToGameTooltip", "AddNoteToTooltip", "GetPlainNoteText", "GetNotePreview", "ShowDetailWindow", "ShowNotificationPopup",
     "GetDatabaseEntry", "FormatNameAndRealm", "MenuOpen", "ModifyMenuForContext", "VerifyInputNote",
     "SetTargetingFrame", "SetTargetFrameForeverDragon", "VerifyTargetClassinDB" }) do
     local body = assert(source:match("(function iWR:" .. method .. "%b().-\nend)"), method)
@@ -156,6 +156,67 @@ for _, tag in ipairs({ "MENU_UNIT_PLAYER", "MENU_UNIT_ENEMY_PLAYER", "MENU_UNIT_
         "protected menu fields prevent all menu edits even when UnitName is readable")
 end
 local portraitContext = { fromTargetFrame = true, name = "Example" }
+local cliqueContext = { unit = "target", name = "Example", surname = "Surname" }
+local cliqueProxy = {
+    parentName = "TargetFrame",
+    IsForbidden = function() return false end,
+    GetRect = function() end,
+    GetAttribute = function(_, attribute)
+        if attribute == "useparent-unit" or attribute == "useparent-unitsuffix" then return true end
+    end,
+    SetAttribute = function() error("iWR must not change Clique's secure bindings") end,
+    RegisterForClicks = function() error("iWR must not change Clique's click registration") end,
+}
+cliqueContext.ownerFrame = cliqueProxy
+local cliqueButton = assert(portraitButton("MENU_UNIT_PLAYER", cliqueContext, cliqueProxy),
+    "an unanchored proxy still offers Create Note in a mouse context menu")
+cliqueButton()
+assert(env.iWRNameInput.text == "Example Surname" and env.iWRNoteInput.text == note,
+    "the proxy menu opens a note for the correct player")
+env.InputUtil = { IsGamepadUIEnabled = function() return true end }
+assertStockMenu("MENU_UNIT_PLAYER", cliqueContext, "gamepad menus require readable owner geometry", cliqueProxy)
+assert(portraitButton("MENU_UNIT_PLAYER", cliqueContext, {
+    parentName = "TargetFrame",
+    GetRect = function() return 0, 0, 100, 60 end,
+}), "a readable proxy frame still offers Create Note")
+env.InputUtil = nil
+
+-- Clique forwards the parent's unit through Blizzard's togglemenu action.
+-- The proxy has no unit attribute of its own and menu identity comes from contextData.unit.
+do
+    local originalUnitName, originalGetUnitName = env.UnitName, env.GetUnitName
+    local members = { party1 = "Party Member", raid7 = "Raid Member" }
+    env.UnitName = function(unit)
+        if members[unit] then return members[unit]:match("^(%S+)"), nil end
+        return originalUnitName(unit)
+    end
+    env.GetUnitName = function(unit, includeFullName)
+        if members[unit] then
+            return includeFullName and members[unit] or members[unit]:match("^(%S+)")
+        end
+        return originalGetUnitName(unit, includeFullName)
+    end
+    for _, entry in ipairs({ { "MENU_UNIT_PARTY", "party1" }, { "MENU_UNIT_RAID_PLAYER", "raid7" } }) do
+        local tag, unit = entry[1], entry[2]
+        local expected = members[unit]
+        local button = assert(portraitButton(tag, { unit = unit, ownerFrame = cliqueProxy }, cliqueProxy),
+            "a Clique proxy menu does not need its own unit attribute or name fields")
+        members[unit] = "Replacement Member"
+        button()
+        assert(env.iWRNameInput.text == expected, "the group menu captures the correct player instead of the current target or a replacement member")
+        local replacement = assert(portraitButton(tag, { unit = unit, ownerFrame = cliqueProxy }, cliqueProxy))
+        replacement()
+        assert(env.iWRNameInput.text == members[unit], "reopening a reused proxy menu resolves its current player")
+    end
+    env.UnitName, env.GetUnitName = originalUnitName, originalGetUnitName
+end
+
+assertStockMenu("MENU_UNIT_PLAYER", cliqueContext, "a failed rectangle query keeps the stock menu", {
+    GetRect = function() error("geometry unavailable") end,
+})
+assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "incomplete frame geometry prevents menu edits", {
+    GetRect = function() return 0, nil, 100, 60 end,
+})
 assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "secret frame geometry prevents all menu edits", {
     GetRect = function() return 0, secret, 100, 60 end,
 })
@@ -170,6 +231,7 @@ assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "the client's unit privacy 
 env.C_Secrets.ShouldUnitIdentityBeSecret = function() return false end
 state.combat = true
 assertStockMenu("MENU_UNIT_PLAYER", portraitContext, "combat portraits stay with Blizzard's menu")
+assertStockMenu("MENU_UNIT_PLAYER", cliqueContext, "combat Clique menus stay with Blizzard's menu", cliqueProxy)
 state.combat = false
 local capturedButton = assert(portraitButton("MENU_UNIT_PLAYER", portraitContext),
     "an unrestricted portrait menu can use its target token")
@@ -213,9 +275,16 @@ addon:AddNoteToTooltip(tooltip, secret)
 assert(#lines == lineCount, "full tooltips still skip protected values")
 env.iWRSettings.TooltipShowFullNote = false
 
+local detailAllocations = 0
 local function detailWidget(parent)
+    detailAllocations = detailAllocations + 1
     return setmetatable({
         parent = parent,
+        shown = true,
+        Show = function(self) self.shown = true end,
+        Hide = function(self) self.shown = false end,
+        IsShown = function(self) return self.shown end,
+        SetScript = function(self, event, callback) self[event] = callback end,
         SetSize = function(self, width, height) self.width, self.height = width, height end,
         SetHeight = function(self, height) self.height = height end,
         GetWidth = function(self) return self.width end,
@@ -258,6 +327,34 @@ for _, row in ipairs(addon.detailRows) do
     if row.text:find(longNote .. " Oldest", 1, true) then foundFullNote = true end
 end
 assert(foundFullNote, "the detail view has the complete historical text")
+local detailCount = detailAllocations
+local history = env.iWRDatabase[detailKey][10]
+local historyTextRow = addon.detailRows[#addon.detailRows]
+env.iWRDatabase[detailKey][10] = nil
+addon:ShowDetailWindow(detailKey)
+assert(not historyTextRow.shown and historyTextRow.text == "", "unused history text releases old content")
+env.iWRDatabase[detailKey][10] = history
+for _ = 1, 25 do addon:ShowDetailWindow(detailKey, 1) end
+assert(detailAllocations == detailCount, "reopening the same history must reuse all detail widgets")
 addon:ShowDetailWindow(detailKey)
 assert(addon.detailScroll.scroll == 0, "opening details directly returns to the current note")
 print("PASS: Compact UTF-8 tooltip excerpts and full, scrollable note history")
+
+env.iWRSettings.GroupWarnings = true
+addon.Colors.Yellow = "|cffffff00"
+local matches = { {name = "First Player", relation = -10, note = "first"},
+    {name = "Second Player", relation = -10, note = "second"} }
+addon:ShowNotificationPopup(matches)
+addon:ShowNotificationPopup(matches)
+assert(#addon.notificationPool == 2, "simultaneous warnings use independent frames")
+local warningCount = detailAllocations
+for _, frame in ipairs(addon.notificationPool) do frame:OnUpdate(10) end
+for _ = 1, 25 do
+    addon:ShowNotificationPopup({matches[1]})
+    local frame = addon.notificationPool[1]
+    assert(frame:IsShown() and not frame.rows[2].noteText.shown, "a smaller warning hides extra rows")
+    frame:OnUpdate(10)
+    assert(not frame:IsShown() and frame.rows[1].noteText.text == "", "expired warnings release text")
+end
+assert(detailAllocations == warningCount, "expired notification frames and labels are reused")
+print("PASS: repeated note details and group warnings reuse their UI objects")

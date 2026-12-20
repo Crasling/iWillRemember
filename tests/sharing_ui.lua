@@ -47,6 +47,7 @@ local function widget(kind, parent)
     function methods:EnableMouse(value) self.mouseEnabled = value end
     function methods:EnableMouseWheel(value) self.wheelEnabled = value end
     function methods:RegisterForClicks(click) self.registeredClick = click end
+    function methods:RegisterForDrag() end
     function methods:GetFont() return "Test Font", 14 end
     function methods:GetSpacing() return 0 end
     function methods:SetTextInsets(left, right, top, bottom) self.textInsets = { left, right, top, bottom } end
@@ -111,6 +112,12 @@ local function widget(kind, parent)
     function methods:ClearFocus() self.focused = false; if self.OnEditFocusLost then self:OnEditFocusLost() end end
     function methods:CreateFontString() return widget("FontString", self) end
     function methods:CreateTexture() return widget("Texture", self) end
+    function methods:GetStringHeight() return 14 end
+    function methods:GetFontString()
+        if not self.fontString then self.fontString = self:CreateFontString() end
+        return self.fontString
+    end
+    function methods:SetTexture(texture) self.texture = texture end
     widgets[#widgets + 1] = item
     return setmetatable(item, { __index = function(_, name)
         if methods[name] then return methods[name] end
@@ -714,3 +721,71 @@ assert(noteBox:GetText() == "Already written" and env.currentSliderValue == -1, 
 addon:MenuOpen("Other Player")
 assert(noteBox:GetText() == addon.L.DefaultNoteInput, "a later ordinary editor open does not carry the dungeon forward")
 print("PASS: Group Log note prefills preserve drafts and previously saved notes.")
+
+local main = read("iWillRemember_Main.lua")
+local mapsStart = assert(main:find("iWR.PositiveKeyMap =", 1, true))
+local mapsEnd = assert(main:find("\nend", assert(main:find("function iWR.GetLevelKeys", mapsStart, true)), true)) + 3
+assert(load(main:sub(mapsStart, mapsEnd), "rating keys", "t", env))()
+addon.Types = assert(load("return " .. assert(main:match("iWR%.Types%s*=%s*(%b{})"))))()
+setmetatable(env.L, { __index = function(_, key) return key end })
+addon.Colors.iWR, addon.Icons, addon.IconPickerList = "|cffff9716", {}, { "FirstIcon", "SecondIcon" }
+addon.SettingsDefault.GoodLevels, addon.SettingsDefault.BadLevels = 3, 2
+env.iWRSettings.GoodLevels, env.iWRSettings.BadLevels = 3, 2
+function addon:GetTypeName(key) return self.Types[key] end
+function addon:GetIcon(key) return env.iWRSettings.CustomIcons and env.iWRSettings.CustomIcons[key] or "DefaultIcon" end
+function addon:GetLevelColor() return 1, 1, 1 end
+env.customizeContent, env.scrollChildren[4] = widget("Frame"), widget("Frame")
+env.CreateSectionHeader = function(parent, _, y) return widget("Frame", parent), y - 34 end
+env.CreateSettingsDropdown = function(parent, _, _, getValue, setValue)
+    local dropdown = widget("Button", parent)
+    function dropdown:Refresh() self:SetText(tostring(getValue())) end
+    dropdown.select = setValue
+    return dropdown
+end
+env.CreateAppearanceReset = function(parent, _, callback)
+    local button = widget("Button", parent)
+    button:SetScript("OnClick", callback)
+    return button
+end
+local editBoxSource = assert(source:match("(local function CreateSettingsEditBox%b().-\nend)"))
+env.CreateSettingsEditBox = assert(load(editBoxSource .. "\nreturn CreateSettingsEditBox", "rating labels", "t", env))()
+local pickerStart = assert(source:find("local iconPickerFrame = nil", 1, true))
+local pickerEnd = assert(source:find("\nend", assert(source:find("local function ShowIconPicker", pickerStart, true)), true)) + 3
+env.ShowIconPicker = assert(load(source:sub(pickerStart, pickerEnd) .. "\nreturn ShowIconPicker", "icon picker", "t", env))()
+local customizeStart = assert(source:find("    local customizeWidgets = {}", 1, true))
+local customizeEnd = assert(source:find("    -- Build on first load", customizeStart, true))
+local build, appearanceRows, labelRows, customizeWidgets = assert(load(source:sub(customizeStart, customizeEnd - 1)
+    .. "\nreturn BuildCustomizeContent, appearanceRows, labelRows, customizeWidgets", "customization reuse", "t", env))()
+build()
+customizeWidgets.levelRow.goodDropdown.select(10)
+customizeWidgets.levelRow.badDropdown.select(10)
+local fullCount = #widgets
+for _ = 1, 15 do
+    customizeWidgets.levelRow.goodDropdown.select(3)
+    customizeWidgets.levelRow.badDropdown.select(2)
+    assert(not appearanceRows[9].frame.shown and not labelRows[-9].edit.shown)
+    customizeWidgets.levelRow.goodDropdown.select(10)
+    customizeWidgets.levelRow.badDropdown.select(10)
+    assert(appearanceRows[9].frame.shown and labelRows[-9].edit.shown)
+end
+assert(#widgets == fullCount, "changing rating counts reuses existing controls")
+local firstPreview, secondPreview = appearanceRows[10].preview, appearanceRows[-10].preview
+local beforePicker = #widgets
+env.ShowIconPicker(10, firstPreview)
+local pickerCount = #widgets
+local picker, iconChoice
+for index = beforePicker + 1, #widgets do
+    local item = widgets[index]
+    if item.manualBox then picker = item end
+    if item.kind == "Button" and item.parent == picker and item.OnClick then iconChoice = iconChoice or item end
+end
+assert(picker and iconChoice)
+iconChoice:OnClick()
+picker:OnHide()
+assert(env.iWRSettings.CustomIcons[10] == "FirstIcon" and firstPreview.texture == "FirstIcon")
+env.ShowIconPicker(-10, secondPreview)
+iconChoice:OnClick()
+picker:OnHide()
+assert(env.iWRSettings.CustomIcons[-10] == "FirstIcon" and secondPreview.texture == "FirstIcon")
+assert(#widgets == pickerCount, "icon picker reuses its frame and applies the selection to the current rating")
+print("PASS: repeated level changes and icon selection reuse settings UI objects")

@@ -192,7 +192,6 @@ L["HelpClear"] = Colors.Yellow .. "清除： " .. Colors.White .. "删除所填�
 L["HelpSettings"] = Colors.Yellow .. "小地图： " .. Colors.White .. "右键打开设置，按住 Shift 左键打开数据库。" -- AI translated
 L["HelpDiscord"] = Colors.Yellow .."Discord帮助： " .. Colors.iWR .. "未输入玩家名称时点击问号按钮，可将链接代码复制到备注栏，以便复制加入[https://discord.gg/8nnt25aw8B]"
 
-L["Russian"] = "俄语"
 
 -- ╭────────────────────────────────────────────────────────────────────────────────╮
 -- │                           选项面板描述                                         │
@@ -373,7 +372,6 @@ L["DetailInstanceType"] = "副本类型："
 L["DetailPlayerDetails"] = "iWR：玩家详情"
 L["DatabaseEntriesLabel"] = "数据库记录数："
 L["BackupEntriesLabel"] = "备份记录数："
-L["AITranslationNote"] = "部分文本由AI翻译生成，可能存在不完全准确的情况。"
 L["MyCharsHeader"] = "我的角色" -- AI translated
 L["MyCharsDescription"] = "备注数据库的“我的 / 好友”筛选会使用此列表。" -- AI translated
 L["MyCharsEmpty"] = "尚未登记角色。" -- AI translated

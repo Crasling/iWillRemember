@@ -2,6 +2,12 @@
 iWillRemember - Changelog
 ================================================================================
 
+v0.25.2 - Portrait Menu & Performance
+--------------------------------------------------------------------------------
+[FIXED] Restored Create Note in player portrait menus when using Clique.
+[IMPROVED] Reduced memory use when refreshing the database, opening settings, and displaying warnings.
+[IMPROVED] Reduced unnecessary refreshes and memory use in sharing and Group Finder.
+
 v0.25.1 - Note Editor & Interface
 --------------------------------------------------------------------------------
 [ADDED] The database's Latest tab shows the 10 most recent written notes.

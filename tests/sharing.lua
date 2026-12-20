@@ -1013,4 +1013,23 @@ postponed.addon:SyncWhitelistAutomatically()
 advance(10)
 assert(countPackets(postponed, "HELLO") == 1 and postponed.env.iWRDatabase["Postponed Note-Forever"],
     "the next automatic check can restart a sync that expired before its handshake was sent")
+-- Observations from old rosters should expire even if the player never opens
+-- the sharing UI again. Check the actual cache instead of only its TTL view.
+local presenceClient = client("Presence Cleanup")
+presenceClient.roster = {{ name = "Forgotten Contact", guid = "Player-1-99999", online = true }}
+presenceClient.addon:RefreshSharingRoster()
+local presenceCache
+for index = 1, 20 do
+    local name, value = debug.getupvalue(presenceClient.addon.PruneSharingPresence, index)
+    if name == "known" then presenceCache = value; break end
+end
+assert(presenceCache and next(presenceCache), "roster observations populate the cache")
+presenceClient.roster = {}
+presenceClient.env.iWRSettings.DataSharing = false
+local presenceTime = presenceClient.env.GetTime()
+presenceClient.env.GetTime = function() return presenceTime + 301 end
+presenceClient.addon:SyncWhitelistAutomatically()
+assert(not next(presenceCache), "automatic cleanup frees expired observations even with sharing disabled")
+print("PASS: expired sharing presence observations are released")
+
 return { client = client, advance = advance }

@@ -188,7 +188,6 @@ L["HelpClear"] = Colors.Yellow .. "Clear: " .. Colors.White .. "Deletes the ente
 L["HelpSettings"] = Colors.Yellow .. "Minimap: " .. Colors.White .. "Right-click for Settings. Shift-left-click for Database."
 L["HelpDiscord"] = Colors.Yellow .. "Discord: " .. Colors.White .. "With the player field empty, click ? to place the support link in the note field for copying."
 
-L["Russian"] = "Russian"
 
 -- ╭────────────────────────────────────────────────────────────────────────────────╮
 -- │                           Options Panel Descriptions                           │
@@ -371,7 +370,6 @@ L["DetailInstanceType"] = "Instance Type:"
 L["DetailPlayerDetails"] = "iWR: Player Details"
 L["DatabaseEntriesLabel"] = "Database Entries:"
 L["BackupEntriesLabel"] = "Backup Entries:"
-L["AITranslationNote"] = "Some texts have been AI translated and may not be fully accurate."
 L["MyCharsHeader"] = "My Characters"
 L["MyCharsDescription"] = "These characters are used by the Mine/Friends database filter."
 L["MyCharsEmpty"] = "No characters registered."

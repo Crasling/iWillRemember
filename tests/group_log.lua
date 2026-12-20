@@ -151,6 +151,14 @@ local function widget(parent)
     function methods:SetSize(width, height) self.width, self.height = width, height end
     function methods:Show() self.shown = true end
     function methods:Hide() self.shown = false end
+    function methods:IsShown() return self.shown end
+    function methods:GetChildren()
+        local children = {}
+        for _, item in ipairs(widgets) do
+            if item.parent == self and item.isFrame then children[#children + 1] = item end
+        end
+        return table.unpack(children)
+    end
     function methods:SetShown(shown) self.shown = shown end
     function methods:GetVerticalScroll() return rawget(self, "scroll") or 0 end
     function methods:SetVerticalScroll(value) self.scroll = value end
@@ -163,7 +171,11 @@ local function widget(parent)
     widgets[#widgets + 1] = value
     return value
 end
-env.CreateFrame = function(_, _, parent) return widget(parent) end
+env.CreateFrame = function(_, _, parent)
+    local frame = widget(parent)
+    frame.isFrame = true
+    return frame
+end
 env.glContainer, env.glEmptyText, env.glScrollFrame = widget(), widget(), widget()
 env.glScrollFrame.height = 100
 env.IWR_RACE_ICONS, env.CLASS_ICON_TCOORDS, env.RAID_CLASS_COLORS = {}, {}, {}
@@ -173,8 +185,7 @@ addon.StyleSettingsButton = function() end
 local file = assert(io.open("iWillRemember_Frames.lua", "rb"))
 local source = file:read("*a"):gsub("\r\n", "\n"); file:close()
 local rowStart = assert(source:find("local glRowCache", 1, true))
-source = source:sub(rowStart, assert(source:find("local gwFormCard", rowStart, true)) - 1)
-assert(load(source, "Group Log rows", "t", env))()
+assert(load(source:sub(rowStart, assert(source:find("local gwFormCard", rowStart, true)) - 1), "Group Log rows", "t", env))()
 entries[1], entries[2] = { name = "Outdoor Player", zone = "The Barrens" }, laterZone
 addon:PopulateGroupLog()
 local row, nextRow
@@ -233,6 +244,49 @@ assert(not row.visitLines[7].shown, "reusing a row with fewer visits hides the p
 row.dismissBtn.scripts.OnClick()
 assert(#entries == 1 and entries[1].name == "Outdoor Player", "dismiss removes the intended session row")
 print("PASS: actual Group Log expand, collapse, and dismiss controls")
+
+-- Repeated sync refreshes and expansions should never create another set
+-- of history UI objects once the existing rows are large enough.
+env.iWRDatabaseFrame, env.dbContainer, env.dbScrollFrame, env.dbEntryCount = widget(), widget(), widget(), widget()
+env.dbScrollFrame.ScrollBar = widget()
+env.DB_COL_NAME, env.DB_COL_LEVEL, env.DB_COL_NOTE, env.DB_COL_ACTIONS = 0.4, 0.16, 0.34, 0.1
+env.dbActiveTab, env.dbSearchFilter, env.dbNoteFilter = 1, "", "all"
+env.GetStoredClassToken = function(data) return data[12] end
+env.UnitFactionGroup = function() return "Alliance" end
+env.L.NotesCount, env.L.NotesHistory, env.L.EntriesCount = "(%d notes)", "History", "%d entries"
+addon.Colors[-10], addon.Colors.Gray = "|cffff0000", "|cff808080"
+function addon:GetNotePreview(text) return text or "" end
+function addon:GetIcon() return "Interface\\Icons\\INV_Misc_Note_05" end
+local dbStart = assert(source:find("local historyRows, historyHeaders", 1, true))
+assert(load(source:sub(dbStart, assert(source:find("local glScrollFrame", dbStart, true)) - 1), "Database rows", "t", env))()
+env.iWRDatabase = { ["History Player-Forever"] = { "current", -10, 999999, "History Player", "2026-12-01", "Author", "Forever", "Alliance",
+    [10] = { {"older", -10, 999998, "2026-11-30", "Author"} } } }
+addon.ExpandedEntries = { ["History Player-Forever"] = true }
+env.iWRDatabaseFrame:Hide()
+local beforeHidden = #widgets
+addon:PopulateDatabase()
+assert(#widgets == beforeHidden, "sync does not build the closed database")
+env.iWRDatabaseFrame:Show()
+addon:PopulateDatabase()
+local expandedCount = #widgets
+for _ = 1, 25 do
+    addon.ExpandedEntries["History Player-Forever"] = false
+    addon:PopulateDatabase()
+    addon.ExpandedEntries["History Player-Forever"] = true
+    addon:PopulateDatabase()
+end
+assert(#widgets == expandedCount, "expanded histories reuse frames, text and remove buttons")
+
+env.gwScrollChild, env.gwEmptyText, env.gwListCount, env.gwScrollFrame = widget(), widget(), widget(), widget()
+local guildStart = assert(source:find("local gwRows = {}", 1, true))
+assert(load(source:sub(guildStart), "Guild Watchlist rows", "t", env))()
+env.iWRSettings.GuildWatchlist = { First = -10, Second = -10 }
+addon:RefreshGuildWatchlist()
+local guildCount = #widgets
+env.iWRSettings.GuildWatchlist = { Third = -10 }
+for _ = 1, 25 do addon:RefreshGuildWatchlist() end
+assert(#widgets == guildCount, "guild watchlist refresh does not recreate widgets")
+print("PASS: closed database skips rendering, expanded note history and guild watchlist reuse widgets")
 
 local battleground = fixture.client("Battleground Owner")
 local bgEnv, bgAddon = battleground.env, battleground.addon

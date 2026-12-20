@@ -4,6 +4,7 @@ local hookedRows = setmetatable({}, { __mode = "k" })
 local attachedBrowseFrame
 local refreshElapsed = 0
 local resultMemberCache = {}
+local lastCachePrune = -600
 local groupNoteTooltip = _G.iWRGroupFinderNoteTooltip
     or CreateFrame("GameTooltip", "iWRGroupFinderNoteTooltip", UIParent, "GameTooltipTemplate")
 groupNoteTooltip:SetClampedToScreen(true)
@@ -433,10 +434,21 @@ local function UpdateRow(row)
     end
 end
 
+function iWR:PruneGroupFinderCache()
+    local now = GetTime()
+    if now - lastCachePrune >= 30 then
+        lastCachePrune = now
+        for id, cached in pairs(resultMemberCache) do
+            if now - cached.seenAt >= 600 then resultMemberCache[id] = nil end
+        end
+    end
+end
+
 function iWR:RefreshGroupFinderNotes()
     local browseFrame = _G.LFGBrowseFrame
     local scrollBox = browseFrame and browseFrame.ScrollBox
-    if not scrollBox or not scrollBox.ForEachFrame or InCombatLockdown() then return end
+    if not scrollBox or not scrollBox.ForEachFrame or not browseFrame:IsVisible() or InCombatLockdown() then return end
+    self:PruneGroupFinderCache()
     pcall(scrollBox.ForEachFrame, scrollBox, UpdateRow)
 end
 

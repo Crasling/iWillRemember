@@ -223,7 +223,6 @@ function iWR:OnEnable()
             iWR:SettingsToggle()
         elseif msg == "db" or msg == "database" then
             iWR:DatabaseToggle()
-            iWR:PopulateDatabase()
         else
             iWR:MenuToggle()
         end

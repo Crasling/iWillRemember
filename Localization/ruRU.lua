@@ -193,7 +193,6 @@ L["HelpClear"] = Colors.Yellow .. "Очистить: " .. Colors.White .. "Уд�
 L["HelpSettings"] = Colors.Yellow .. "Мини-карта: " .. Colors.White .. "ПКМ - открыть настройки. Shift + ЛКМ - открыть базу данных."
 L["HelpDiscord"] = Colors.Yellow .. "Discord: " .. Colors.White .. "Когда поле игрока пусто, нажмите ?, чтобы вставить ссылку поддержки в поле заметки для копирования."
 
-L["Russian"] = "Русский"
 
 -- ╭────────────────────────────────────────────────────────────────────────────────╮
 -- │                           Options Panel Descriptions                           │
@@ -374,7 +373,6 @@ L["DetailInstanceType"] = "Тип подземелья:"
 L["DetailPlayerDetails"] = "iWR: Сведения об игроке"
 L["DatabaseEntriesLabel"] = "Записей в базе данных:"
 L["BackupEntriesLabel"] = "Записей в резервной копии:"
-L["AITranslationNote"] = "Некоторые тексты были переведены с помощью ИИ и могут быть не совсем точными."
 L["MyCharsHeader"] = "Мои персонажи" -- AI translated
 L["MyCharsDescription"] = "Этот список используется фильтром «Мои / Друзья» в базе заметок." -- AI translated
 L["MyCharsEmpty"] = "В списке нет персонажей." -- AI translated

@@ -914,48 +914,80 @@ end
 
 function iWR:ShowNotificationPopup(matches)
     if iWRSettings.GroupWarnings and #matches > 0 then
-        -- Create a notification frame
-        local notificationFrame = CreateFrame("Frame", nil, UIParent)
+        self.notificationPool = self.notificationPool or {}
+        local notificationFrame
+        for _, frame in ipairs(self.notificationPool) do
+            if not frame:IsShown() then
+                notificationFrame = frame
+                break
+            end
+        end
+        if not notificationFrame then
+            notificationFrame = CreateFrame("Frame", nil, UIParent)
+            notificationFrame.rows = {}
+            notificationFrame.title = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+            notificationFrame.title:SetPoint("TOP", notificationFrame, "TOP", 0, -10)
+            notificationFrame.title:SetFont("Fonts\\FRIZQT__.TTF", 20, "OUTLINE")
+            notificationFrame:SetScript("OnUpdate", function(frame, elapsed)
+                frame.elapsed = frame.elapsed + elapsed
+                if frame.elapsed >= 10 then
+                    frame:Hide()
+                    for _, row in ipairs(frame.rows) do
+                        row.playerInfo:SetText("")
+                        row.noteText:SetText("")
+                    end
+                elseif frame.elapsed > 2 then
+                    frame:SetAlpha(1 - (frame.elapsed - 2) / 8)
+                end
+            end)
+            self.notificationPool[#self.notificationPool + 1] = notificationFrame
+        end
+        notificationFrame.elapsed = 0
+        notificationFrame:SetAlpha(1)
         notificationFrame:SetSize(300, 100 + (#matches - 1) * 20)
+        notificationFrame:ClearAllPoints()
         notificationFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 300)
 
-        -- Add title text
-        local title = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-        title:SetPoint("TOP", notificationFrame, "TOP", 0, -10)
+        local title = notificationFrame.title
         title:SetText(L["GroupWarning"])
-        title:SetFont("Fonts\\FRIZQT__.TTF", 20, "OUTLINE")
 
         -- Add information for each match
         local lastElement = title
-        for _, match in ipairs(matches) do
-            local playerInfo = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        for index, match in ipairs(matches) do
+            local row = notificationFrame.rows[index]
+            if not row then
+                row = {
+                    playerInfo = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal"),
+                    noteText = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal"),
+                }
+                notificationFrame.rows[index] = row
+            end
+            local playerInfo = row.playerInfo
+            playerInfo:ClearAllPoints()
             playerInfo:SetPoint("TOP", lastElement, "BOTTOM", 0, -10)
             playerInfo:SetText(iWR.Colors.iWR .. match.name .. "|r" .. iWR.Colors.iWR .. " (" .. iWR.Colors[match.relation] .. iWR:GetTypeName(match.relation) .. iWR.Colors.iWR .. ")")
             playerInfo:SetFont("Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
 
             -- Add note text
-            local noteText = notificationFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            local noteText = row.noteText
+            noteText:ClearAllPoints()
             noteText:SetPoint("TOP", playerInfo, "BOTTOM", 0, -5)
             local preview = self:GetNotePreview(match.note, self.CONSTANTS.TOOLTIP_MAX_LINE_LENGTH * 2):gsub("|", "||")
             noteText:SetWidth(500)
             noteText:SetWordWrap(true)
             noteText:SetText(L["DetailNote"] .. " " .. iWR.Colors.Yellow .. preview .. "|r")
             noteText:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+            playerInfo:Show()
+            noteText:Show()
 
             lastElement = noteText
         end
 
-        -- Fade the frame over 10 seconds
-        C_Timer.After(2, function()
-            UIFrameFadeOut(notificationFrame, 10, 1, 0)
-        end)
-
-        -- Hide the frame once the fade is complete
-        C_Timer.After(10, function()
-            if notificationFrame:IsShown() then
-                notificationFrame:Hide()
-            end
-        end)
+        for index = #matches + 1, #notificationFrame.rows do
+            local row = notificationFrame.rows[index]
+            row.playerInfo:Hide()
+            row.noteText:Hide()
+        end
 
         if iWRSettings.SoundWarnings then
             iWR:PlayNotificationSound()
@@ -1804,6 +1836,7 @@ end
 function iWR:ShowDetailWindow(playerName, historyIndex)
     -- Store row elements for easy updates
     self.detailRows = self.detailRows or {}
+    self.detailRowPools = self.detailRowPools or {}
 
     -- Get player data
     local data = iWR:GetDatabaseEntry(playerName)
@@ -1851,8 +1884,28 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
     -- Clear and reset rows
     for _, row in ipairs(self.detailRows) do
         row:Hide()
+        row:SetText("")
     end
-    self.detailRows = {}
+    wipe(self.detailRows)
+
+    local usedRows = {}
+    local function AcquireRow(font)
+        local pool = self.detailRowPools[font]
+        if not pool then
+            pool = {}
+            self.detailRowPools[font] = pool
+        end
+        local index = (usedRows[font] or 0) + 1
+        usedRows[font] = index
+        local row = pool[index]
+        if not row then
+            row = self.detailContent:CreateFontString(nil, "OVERLAY", font)
+            pool[index] = row
+        end
+        row:ClearAllPoints()
+        self.detailRows[#self.detailRows + 1] = row
+        return row
+    end
 
     -- Populate new content
     local yOffset, scrollTo = -5, 0
@@ -1880,14 +1933,13 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
         }
     end
     for _, item in ipairs(detailsContent) do
-        local row = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        local row = AcquireRow("GameFontHighlight")
         row:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 10, yOffset)
         row:SetWidth(370)
         row:SetWordWrap(true)
         row:SetNonSpaceWrap(true)
         row:SetText(item.label .. " " .. (item.value or "N/A"))
         row:Show()
-        table.insert(self.detailRows, row)
         yOffset = yOffset - math.max(20, row:GetStringHeight() + (item.isNote and 10 or 6))
     end
 
@@ -1895,12 +1947,11 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
     if data[10] and #data[10] > 0 then
         yOffset = yOffset - 5
         -- Separator line
-        local separator = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        local separator = AcquireRow("GameFontHighlight")
         separator:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 10, yOffset)
         separator:SetWidth(370)
         separator:SetText(iWR.Colors.iWR .. "--- " .. L["NotesHistory"] .. " " .. iWR.Colors.Gray .. string.format(L["NotesCount"], #data[10] + 1) .. iWR.Colors.iWR .. " ---")
         separator:Show()
-        table.insert(self.detailRows, separator)
         yOffset = yOffset - 18
 
         -- Iterate history from newest to oldest
@@ -1915,24 +1966,22 @@ function iWR:ShowDetailWindow(playerName, historyIndex)
             local hTypeName = iWR:GetTypeName(hLevel)
 
             -- Date + relation level header
-            local headerRow = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            local headerRow = AcquireRow("GameFontNormalSmall")
             headerRow:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 15, yOffset)
             headerRow:SetWidth(365)
             headerRow:SetText(iWR.Colors.Gray .. hDate .. "  " .. iWR.Colors[hLevel] .. hSign .. hLevel .. " — " .. hTypeName .. "  " .. iWR.Colors.Gray .. hAuthor)
             headerRow:Show()
-            table.insert(self.detailRows, headerRow)
             yOffset = yOffset - 14
 
             -- Note text
             if hNote ~= "" then
-                local noteRow = self.detailContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                local noteRow = AcquireRow("GameFontHighlightSmall")
                 noteRow:SetPoint("TOPLEFT", self.detailContent, "TOPLEFT", 20, yOffset)
                 noteRow:SetWidth(360)
                 noteRow:SetWordWrap(true)
                 noteRow:SetNonSpaceWrap(true)
                 noteRow:SetText(iWR.Colors[hLevel] .. hNote)
                 noteRow:Show()
-                table.insert(self.detailRows, noteRow)
                 local noteHeight = noteRow:GetStringHeight()
                 yOffset = yOffset - noteHeight - 6
             else
@@ -2493,9 +2542,9 @@ end
 function iWR:DatabaseOpen()
     if not iWR.State.InCombat then
         iWRDatabaseFrame:Show()
-        iWR:ResetDatabaseTab()
         if iWR.ClearDatabaseSearch then iWR:ClearDatabaseSearch() end
         if iWR.ResetDatabaseFilter then iWR:ResetDatabaseFilter() end
+        iWR:ResetDatabaseTab()
         iWRNameInput:SetText(L["DefaultNameInput"])
         iWRNoteInput:SetText(L["DefaultNoteInput"])
         if UnitExists("target") and UnitIsPlayer("target") then
@@ -3120,8 +3169,18 @@ function iWR:ModifyMenuForContext(menuType)
             -- Blizzard lays out the menu after this callback. A readable name
             -- from another API does not make protected menu geometry safe.
             if iWR.State.InCombat or iWR:SharingCall(InCombatLockdown) then return end
-            if ownerRegion and ownerRegion.GetRect
-                and type(iWR:SharingCall(ownerRegion.GetRect, ownerRegion)) ~= "number" then return end
+            if ownerRegion and ownerRegion.GetRect then
+                local ok, left, bottom, width, height = pcall(ownerRegion.GetRect, ownerRegion)
+                if not ok or iWR:IsSharingSecret(left) or iWR:IsSharingSecret(bottom)
+                    or iWR:IsSharingSecret(width) or iWR:IsSharingSecret(height) then return end
+                -- Click-casting proxies may have no rectangle. Mouse menus
+                -- anchor to the cursor; gamepad menus need the owner's frame.
+                if left == nil and bottom == nil and width == nil and height == nil then
+                    local gamepad = InputUtil and InputUtil.IsGamepadUIEnabled
+                    if gamepad and iWR:SharingCall(gamepad) ~= false then return end
+                elseif type(left) ~= "number" or type(bottom) ~= "number"
+                    or type(width) ~= "number" or type(height) ~= "number" then return end
+            end
         end
 
         -- Exit early if the LFG browser is open
